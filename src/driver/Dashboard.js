@@ -27,6 +27,8 @@ export async function position() {
   return { latitude: coords.latitude, longitude: coords.longitude };
 }
 export function Totals({ d, period = 'Today', details = false }) {
+  if (d.issues.earnings) return <Type kind="error">Simulated earnings: {d.issues.earnings}</Type>;
+  if (!d.s.local) return null;
   if (!d.earnings)
     return (
       <Type kind="hint">
@@ -142,6 +144,10 @@ export function Earnings({ data: d }) {
   return (
     <>
       <Type kind="title">Earnings</Type>
+      <Card><Type kind="heading">Personal settlements</Type>
+        {d.settlements.loading ? <Type>Loading settlements…</Type> : d.settlements.error ? <Type kind="error">Settlements: {d.settlements.error}</Type> :
+          d.settlements.rows.length ? d.settlements.rows.map(v=><Type key={v.id}>Trip {v.rideId} · {v.amountCents==null?'Amount not recorded':prices(v.amountCents)} {v.status}</Type>) : <Type>No historical settlements recorded.</Type>}
+      </Card>
       {['Today', '7 days', 'Month'].map((k) => (
         <Button
           key={k}
@@ -264,12 +270,13 @@ export function Home({ data: d }) {
             ? 'Verified for standard dispatch'
             : 'Dispatch eligibility unverified'}
         </Type>
+        {!!d.application?.outstanding?.length && <Type kind="hint">Outstanding: {d.application.outstanding.join(', ')}</Type>}
         <Type kind="hint">
           {d.offers.filter((o) => o.expiresAt > Date.now()).length} current
           invitations
         </Type>
         <Button
-          disabled={!d.s.local || (!online && !eligible) || d.busy}
+          disabled={!d.s.local || (!online && (!eligible || d.application?.outstanding?.length>0)) || d.busy}
           title={online ? 'Go offline' : 'Go online'}
           onPress={() => d.send('availability', key(), { online: !online })}
         />

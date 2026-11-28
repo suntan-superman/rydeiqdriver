@@ -58,13 +58,16 @@ function Section({ navigation, route }) {
             </Card>
           </>
         )}
+         {Object.entries(d.issues).filter(([section,value])=>value && ({
+          Home:['dispatch','trips','application'],Requests:['bids','offers','trips'],Account:['application','reliability','dispatch']
+        }[name]||[]).includes(section)).map(([section,value])=><Type key={section} kind="error">{section}: {value}</Type>)}
         {d.message && <Type kind="hint">{d.message}</Type>}
         {d.pending && !d.busy && (
           <Button title="Retry interrupted request" onPress={d.retry} />
         )}
-        {d.message && (
+        {(d.message || Object.values(d.issues).some(Boolean) || d.settlements.error || d.personalHistory.error) ? (
           <Button secondary title="Refresh records" onPress={d.refresh} />
-        )}
+        ) : null}
       </Page>
       <View
         style={{

@@ -186,6 +186,9 @@ export function Requests({ data: d }) {
     <>
       <Type kind="title">Requests</Type>
       <Type kind="hint">Review and price trips while parked.</Type>
+        <Type kind="heading">Ride history</Type>
+        {d.personalHistory.loading ? <Type>Loading history…</Type> : d.personalHistory.error ? <Type kind="error">History: {d.personalHistory.error}</Type> :
+          d.personalHistory.rows.length ? d.personalHistory.rows.map(t=><Card key={t.id}><Type>{t.pickup || 'Pickup not recorded'} → {t.dropoff || 'Destination not recorded'}</Type><Type>{t.status}</Type></Card>) : <Type>No historical rides recorded.</Type>}
       {!d.active &&
         d.offers.map((o) => (
           <RequestCard key={o.id} offer={o} data={d} now={now} />

@@ -1,3 +1,4 @@
+import {ownWorkspace,usePersonalRecords} from './personal';
 import {emulatorHost} from '../standard/emulatorHost';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, AppState } from 'react-native';
@@ -20,20 +21,12 @@ export function service() {
       local?.fn || getFunctions(auth.app),
       'webWorkspace',
     );
+  const account = ownWorkspace(workspace,auth,'driver');
   singleton = {
-    auth,
-    local,
-    vehicleChange: async (fields, revision) =>
-      (
-        await workspace({
-          role: 'driver',
-          op: 'vehicleChange',
-          fields,
-          revision,
-        })
-      ).data,
-    application: async () =>
-      (await workspace({ role: 'driver', op: 'load' })).data,
+    auth,local,
+    vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
+    application: () => account({op:'load'}),
+    personal: section => account({op:'personalRecords',section}),
   };
   return singleton;
 }
@@ -50,6 +43,9 @@ export function useDriver(s, uid) {
     [pending, U] = useState(null),
     [busy, B] = useState(false),
     [generation, G] = useState(0);
+  const personalHistory = usePersonalRecords(s,'history',uid,generation);
+  const settlements = usePersonalRecords(s,'settlements',uid,generation);
+  const [issues, setIssues] = useState({});
   const lock = useRef(false),
     pendingRef = useRef(null),
     appKey = 'ar05:' + uid,
@@ -57,23 +53,24 @@ export function useDriver(s, uid) {
   useEffect(() => {
     let alive = true;
     s.application()
-      .then((v) => alive && A(v))
-      .catch((e) => alive && M(e.message));
+      .then((v) => { if(alive){ A(v);setIssues(i=>({...i,application:''})); } })
+      .catch((e) => alive && setIssues(i=>({...i,application:e.message})));
     return () => {
       alive = false;
     };
   }, [s, generation]);
   useEffect(() => {
     let alive = true;
-    Promise.all([AsyncStorage.getItem(appKey), pendingStore.get(uid)])
+    Promise.allSettled([AsyncStorage.getItem(appKey), pendingStore.get(uid)])
       .then(([opts, payload]) => {
         if (alive) {
-          pendingRef.current = JSON.parse(payload || 'null');
+          pendingRef.current = payload.status==='fulfilled' ? JSON.parse(payload.value || 'null') : null;
           U(pendingRef.current);
-          S(JSON.parse(opts || '{}'));
+          S(opts.status==='fulfilled' ? JSON.parse(opts.value || '{}') : {});
+          if(opts.status==='rejected' || payload.status==='rejected') M('Some saved device settings could not be loaded.');
         }
       })
-      .catch((e) => M(e.message));
+      .catch((e) => {if(alive){S({});M('Device preferences: '+e.message);}});
     return () => {
       alive = false;
     };
@@ -85,34 +82,34 @@ export function useDriver(s, uid) {
     return () => l.remove();
   }, []);
   useEffect(() => {
-    if (!local) return;
+    if (!local) { P(null); R([]); H([]); E(null); setReliability(null); return; }
     const db = local.db,
-      fail = (e) => M(e.message + ' Reconnect and refresh.');
-    const listen = (q, cb) =>
+      fail = (section, cb) => e => {cb();setIssues(i=>({...i,[section]:e.message}));};
+    const listen = (q, cb, section) =>
       onSnapshot(
         q,
-        (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
-        fail,
+        (snap) => {cb(snap.docs.map((d) => ({ id: d.id, ...d.data() })));setIssues(i=>({...i,[section]:''}));},
+        fail(section,()=>cb([])),
       );
     const subs = [
       onSnapshot(
         doc(db, 'driver_reliability_scores', uid),
-        (snap) => setReliability(snap.data() || {}),
-        fail,
+        (snap) => {setReliability(snap.data() || {});setIssues(i=>({...i,reliability:''}));},
+        fail('reliability',()=>setReliability(null)),
       ),
       onSnapshot(
         doc(db, 'driverDiscovery', uid),
-        (snap) => P(snap.data() || {}),
-        fail,
+        (snap) => {P(snap.data() || {});setIssues(i=>({...i,dispatch:''}));},
+        fail('dispatch',()=>P(null)),
       ),
       listen(
         query(collection(db, 'rideRequests'), where('driverId', '==', uid)),
-        R,
+        R, 'trips',
       ),
-      listen(collection(db, 'driverDiscovery', uid, 'bidHistory'), H),
+      listen(collection(db, 'driverDiscovery', uid, 'bidHistory'), H,'bids'),
       listen(
         query(collection(db, 'earnings'), where('driverId', '==', uid)),
-        E,
+        E, 'earnings',
       ),
     ];
     return () => subs.forEach((stop) => stop());
@@ -122,8 +119,8 @@ export function useDriver(s, uid) {
     if (local && profile?.online && profile?.eligible)
       return onSnapshot(
         collection(local.db, 'driverDiscovery', uid, 'offers'),
-        (v) => O(v.docs.map((d) => ({ id: d.id, ...d.data() }))),
-        (e) => M(e.message),
+        (v) => {O(v.docs.map((d) => ({ id: d.id, ...d.data() })));setIssues(i=>({...i,offers:''}));},
+        (e) => {O([]);setIssues(i=>({...i,offers:e.message}));},
       );
   }, [uid, local, profile?.online, profile?.eligible, generation]);
   async function save(values) {
@@ -182,7 +179,7 @@ export function useDriver(s, uid) {
     (t) => !['completed', 'cancelled', 'expired'].includes(t.status),
   );
   return {
-    uid,
+    uid, personalHistory, settlements, issues,
     s: { ...s, local },
     profile,
     application,
@@ -192,7 +189,7 @@ export function useDriver(s, uid) {
     history,
     earnings,
     active,
-    settings: settings || {},
+    settings: {...application?.savedSettings,...settings},
     loaded: settings !== null,
     message,
     M,

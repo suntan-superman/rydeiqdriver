@@ -45,8 +45,9 @@ export function Account({ data: d, appearance, setAppearance }) {
           Application ·{' '}
           {app?.status === 'submitted'
             ? 'Submitted · awaiting review'
-            : app?.status || 'Loading'}
+            : app?.status || (d.issues.application?'Unavailable':'Loading')}
         </Type>
+        {app?.profileLinkPending && <Type>A historical profile matches your email. Contact support to confirm its account link before editing.</Type>}
         {app?.reason && <Type>{app.reason}</Type>}
         {app?.status === 'draft' && (
           <Type kind="hint">
@@ -75,7 +76,7 @@ export function Account({ data: d, appearance, setAppearance }) {
           title="Open driver application"
           onPress={() =>
             url(
-              d.s.local
+              process.env.EXPO_PUBLIC_STANDARD_DEMO==='1'
                 ? 'http://' +
                     emulatorHost(Platform.OS) +
                     ':3000/driver-onboarding'
@@ -94,7 +95,7 @@ export function Account({ data: d, appearance, setAppearance }) {
           {f.fuel || 'Fuel unspecified'} · {f.seats || 'Unknown'} declared
           passenger seats
         </Type>
-        <Type>Verified vehicle · {d.profile?.vehicleId || 'Unavailable'}</Type>
+        <Type>Verified vehicle · {d.profile?.vehicleId || app?.verifiedVehicle || 'Not verified'}</Type>
         <Type>
           Plate ·{' '}
           {d.profile?.publicLicensePlate || app?.declaredPlate || 'Unavailable'}
@@ -272,13 +273,9 @@ export function Account({ data: d, appearance, setAppearance }) {
       <Button
         title="Sign out"
         onPress={async () => {
-          if (
-            d.profile?.online &&
-            !(await d.send('availability', Date.now().toString(), {
-              online: false,
-            }))
-          )
-            return;
+          if (d.s.local && d.profile?.online) {
+            await Promise.race([d.send('availability',Date.now().toString(),{online:false}).catch(()=>false),new Promise(resolve=>setTimeout(resolve,3000))]);
+          }
           await signOut(d.s.auth);
         }}
       />
