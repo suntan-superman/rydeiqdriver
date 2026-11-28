@@ -38,9 +38,6 @@
         ],
         "ITSAppUsesNonExemptEncryption": false
       },
-      "config": {
-        "googleMapsApiKey": "AIzaSyCAiGgj7WGUntSHs4PmAS1GB4UzqR4MrOU"
-      },
       "associatedDomains": [
         "applinks:rydeiq.com",
         "applinks:*.rydeiq.com"
@@ -75,11 +72,6 @@
         "android.permission.USE_FINGERPRINT",
         "android.permission.FOREGROUND_SERVICE_LOCATION"
       ],
-      "config": {
-        "googleMaps": {
-          "apiKey": "AIzaSyCAiGgj7WGUntSHs4PmAS1GB4UzqR4MrOU"
-        }
-      },
       "intentFilters": [
         {
           "action": "VIEW",
