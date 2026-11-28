@@ -1,4 +1,7 @@
 {
+  "volta": {
+    "yarn": "1.22.22"
+  },
   "name": "rydeiq-driver",
   "version": "1.0.0",
   "main": "index.js",
