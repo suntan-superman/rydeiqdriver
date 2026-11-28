@@ -21,7 +21,8 @@
     ],
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.rydeiq.driver",
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "bundleIdentifier": "com.worksidesoftware.anyryde.driver",
       "buildNumber": "1",
       "infoPlist": {
         "NSLocationAlwaysAndWhenInUseUsageDescription": "AnyRyde needs location access to match you with nearby rides and provide navigation during trips.",

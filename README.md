@@ -2,6 +2,31 @@
 
 Ride discovery, driver offers, trip tracking and earnings. Use the package Yarn lockfile for dependency installation. Configure client Firebase settings using the names read by the local Firebase initialization module. Mobile builds need their public settings supplied through the EAS build environment. Never put service-account or payment-provider secrets in a client bundle.
 
+## Verified Mac mini installation
+
+Workside Software LLC built and launched the iOS app on a physical iPhone with bundle identifier `com.worksidesoftware.anyryde.driver`. From the repository root, use the verified Volta toolchain and the checked-in Yarn lockfile.
+
+```sh
+volta pin node@22.22.3
+volta pin yarn@1.22.22
+yarn install --frozen-lockfile
+```
+
+For driver dependency recovery, the Mac mini used this command.
+
+```sh
+volta run --yarn 1.22.22 yarn install --frozen-lockfile
+```
+
+To prepare the native iOS project and install its pods from the repository root, the Mac mini used these commands.
+
+```sh
+npx expo prebuild --platform ios
+cd ios
+pod install
+cd ..
+```
+
 ## Testing against Firebase
 
 Use the matching app's public Firebase and Google Maps values in an ignored `.env` or EAS build environment. Set `EXPO_PUBLIC_FIREBASE_PROJECT_ID=ryde-9d4bf` and `EXPO_PUBLIC_STANDARD_DEMO=0`. Sign in with the designated test account. Simulated bookings and settlement use the project's isolated test records. The emulator instructions below apply only to optional developer regressions.
