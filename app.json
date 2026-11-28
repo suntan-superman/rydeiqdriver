@@ -146,7 +146,6 @@
       [
         "@stripe/stripe-react-native",
         {
-          "merchantIdentifier": "merchant.com.rydeiq.driver",
           "enableGooglePay": true
         }
       ]
