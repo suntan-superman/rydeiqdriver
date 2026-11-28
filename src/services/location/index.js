@@ -21,12 +21,8 @@ export const initializeLocationServices = async () => {
       return { success: false, error: 'Foreground location permission denied' };
     }
 
-    // Request background permissions
-    const { status: backgroundStatus } = await Location.requestBackgroundPermissionsAsync();
-    if (backgroundStatus !== 'granted') {
-      // Background location permission denied
-      // Continue without background location - not critical for basic functionality
-    }
+    // Read existing permission without prompting during initial setup.
+    const { status: backgroundStatus } = await Location.getBackgroundPermissionsAsync();
 
     // Location services initialized successfully
     return { 
@@ -85,6 +81,9 @@ export const getCurrentLocation = async () => {
 
 export const startLocationTracking = async () => {
   try {
+    const { status } = await Location.requestBackgroundPermissionsAsync();
+    if (status !== 'granted') return { success: false, error: 'Background location permission denied' };
+
     // Define the background task for location tracking
     TaskManager.defineTask(LOCATION_TRACKING, ({ data, error }) => {
       if (error) {

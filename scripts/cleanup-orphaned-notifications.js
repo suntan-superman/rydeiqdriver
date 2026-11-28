@@ -1,143 +1,54 @@
-const admin = require('firebase-admin');
-const fs = require('fs');
-const path = require('path');
+// Preview first, then provide the digest of the reviewed candidate set as --confirm.
+const crypto = require('node:crypto');
+const { parseArgs } = require('node:util');
 
-// Path to your service account key file
-const serviceAccountPath = path.resolve(__dirname, 'firebase-service-account.json');
-
-// Check if service account file exists
-if (!fs.existsSync(serviceAccountPath)) {
-  console.error(`❌ Error: Service account key file not found at ${serviceAccountPath}`);
-  process.exit(1);
+function rideId(notification) {
+  if (notification.status !== 'pending' ||
+      !['scheduled_ride_request', 'medical_ride_request'].includes(notification.type)) return null;
+  const id = notification.data?.rideId;
+  if (typeof id !== 'string' || !id || id !== id.trim() || id.includes('/') || id === '.' || id === '..') return null;
+  if (notification.rideId !== undefined && notification.rideId !== id) return null;
+  return id;
 }
 
-const serviceAccount = require(serviceAccountPath);
+async function hasNoRide(db, id, read) {
+  for (const name of ['scheduledRides', 'medicalRideSchedule', 'rideRequests', 'rides']) {
+    if ((await read(db.collection(name).doc(id))).exists) return false;
+  }
+  return true;
+}
 
-// Initialize Firebase Admin SDK
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
-  databaseURL: `https://${serviceAccount.project_id}.firebaseio.com`
-});
-
-const db = admin.firestore();
-
-async function cleanupOrphanedNotifications() {
-  try {
-    console.log('🧹 Starting cleanup of orphaned notifications...\n');
-
-    // Get command line arguments
-    const args = process.argv.slice(2);
-    const dryRun = args.includes('--dry-run');
-    
-    if (dryRun) {
-      console.log('🔍 DRY RUN MODE - No actual deletions will be performed\n');
-    }
-
-    // Get all pending notifications
-    const notificationsQuery = db.collection('notifications')
-      .where('type', 'in', ['scheduled_ride_request', 'medical_ride_request'])
-      .where('status', '==', 'pending');
-    
-    const notificationsSnapshot = await notificationsQuery.get();
-    
-    console.log(`📊 Found ${notificationsSnapshot.size} pending notifications to check`);
-    
-    let orphanedCount = 0;
-    let validCount = 0;
-    const batch = db.batch();
-    let batchCount = 0;
-    
-    console.log('\n🔍 Checking notifications...');
-    
-    for (const docSnapshot of notificationsSnapshot.docs) {
-      const notification = { id: docSnapshot.id, ...docSnapshot.data() };
-      const rideId = notification.data?.rideId;
-      
-      if (!rideId) {
-        console.log(`❌ Notification ${notification.id}: No rideId`);
-        orphanedCount++;
-        if (!dryRun) {
-          batch.delete(docSnapshot.ref);
-          batchCount++;
-        }
-        continue;
-      }
-      
-      // Check if ride document exists
-      let rideExists = false;
-      
-      // Check medical rides
-      try {
-        const medicalRideDoc = await db.collection('medicalRideSchedule').doc(rideId).get();
-        if (medicalRideDoc.exists) {
-          rideExists = true;
-        }
-      } catch (error) {
-        // Ignore errors, ride doesn't exist
-      }
-      
-      // Check regular scheduled rides if not found in medical
-      if (!rideExists) {
-        try {
-          const scheduledRideDoc = await db.collection('scheduledRides').doc(rideId).get();
-          if (scheduledRideDoc.exists) {
-            rideExists = true;
-          }
-        } catch (error) {
-          // Ignore errors, ride doesn't exist
-        }
-      }
-      
-      if (rideExists) {
-        validCount++;
-      } else {
-        console.log(`❌ Orphaned: ${notification.id} -> ${rideId}`);
-        orphanedCount++;
-        if (!dryRun) {
-          batch.delete(docSnapshot.ref);
-          batchCount++;
-        }
-      }
-      
-      // Commit batch every 500 operations
-      if (batchCount >= 500) {
-        if (!dryRun) {
-          await batch.commit();
-          console.log(`✅ Committed batch of ${batchCount} deletions`);
-        }
-        batchCount = 0;
-      }
-    }
-    
-    // Commit remaining operations
-    if (batchCount > 0) {
-      if (!dryRun) {
-        await batch.commit();
-        console.log(`✅ Committed final batch of ${batchCount} deletions`);
-      }
-    }
-    
-    console.log('\n📊 Cleanup Summary:');
-    console.log('==================================================');
-    console.log(`📋 Total notifications checked: ${notificationsSnapshot.size}`);
-    console.log(`✅ Valid notifications: ${validCount}`);
-    console.log(`❌ Orphaned notifications: ${orphanedCount}`);
-    console.log(`🗑️  ${dryRun ? 'Would delete' : 'Deleted'}: ${orphanedCount}`);
-    
-    if (dryRun) {
-      console.log('\n💡 Run without --dry-run to perform actual cleanup');
-    } else {
-      console.log('\n✅ Cleanup completed successfully!');
-      console.log('🔄 The badge should now match the modal content');
-    }
-    
-  } catch (error) {
-    console.error('❌ Error during cleanup:', error);
-  } finally {
-    console.log('\n🔄 Script completed. Exiting...');
-    process.exit(0);
+async function main(admin = require('firebase-admin')) {
+  const {values} = parseArgs({options: {project:{type:'string'}, confirm:{type:'string'}, 'dry-run':{type:'boolean'}}});
+  if (!['ryde-9d4bf','demo-anyryde-ar01'].includes(values.project)) throw new Error('Supply --project with the explicit AnyRyde project ID.');
+  if (values.project.startsWith('demo-') && process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:18280') throw new Error('Start the local Firestore emulator.');
+  if (values.project === 'ryde-9d4bf' && process.env.FIRESTORE_EMULATOR_HOST) throw new Error('Select the demo project for emulator work.');
+  admin.initializeApp({projectId:values.project, credential:admin.credential.applicationDefault()});
+  const db = admin.firestore();
+  const pending = await db.collection('notifications').where('status','==','pending')
+    .where('type','in',['scheduled_ride_request','medical_ride_request']).get();
+  const candidates = [];
+  for (const snap of pending.docs) {
+    const id = rideId(snap.data());
+    if (id && await hasNoRide(db,id,ref=>ref.get())) candidates.push([snap.id,id,snap.updateTime.seconds, snap.updateTime.nanoseconds]);
+  }
+  candidates.sort((a,b)=>a[0].localeCompare(b[0]));
+  const digest = crypto.createHash('sha256').update(JSON.stringify([values.project,candidates])).digest('hex');
+  console.log(values.project, candidates.length, 'verified orphan candidates; review digest', digest);
+  if (!values.confirm || values['dry-run']) {
+    for (const [notificationId, linkedRideId] of candidates) console.log('Candidate', notificationId, 'missing ride', linkedRideId);
+    return;
+  }
+  if (!candidates.length) return;
+  if (values.confirm !== digest) throw new Error('Candidate set changed. Preview again.');
+  for (const [key,id,seconds,nanoseconds] of candidates) {
+    await db.runTransaction(async tx=>{
+      const ref = db.collection('notifications').doc(key);
+      const current = await tx.get(ref);
+      if (!current.exists || current.updateTime.seconds !== seconds || current.updateTime.nanoseconds !== nanoseconds || rideId(current.data()) !== id) return;
+      if (await hasNoRide(db,id,ref=>tx.get(ref))) tx.delete(ref);
+    });
   }
 }
-
-// Run the cleanup function
-cleanupOrphanedNotifications();
+if (require.main === module) main().catch(e=>{console.error(e.message);process.exitCode=1;});
+module.exports = {main, rideId, hasNoRide};

@@ -92,7 +92,7 @@ export const uploadVehiclePhoto = async (userId, imageUri, imageType = VEHICLE_I
 
     // Get download URL
     const downloadURL = await getDownloadURL(snapshot.ref);
-    console.log('✅ Upload complete:', downloadURL);
+
 
     // Update Firestore
     const driverRef = doc(db, 'driverApplications', userId);

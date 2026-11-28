@@ -27,7 +27,7 @@ export const requestLocationPermission = createAsyncThunk(
         return rejectWithValue('Foreground location permission denied');
       }
       
-      const { status: backgroundStatus } = await Location.requestBackgroundPermissionsAsync();
+      const { status: backgroundStatus } = await Location.getBackgroundPermissionsAsync();
       
       return {
         foreground: foregroundStatus === 'granted',
@@ -66,6 +66,9 @@ export const startLocationTracking = createAsyncThunk(
   'location/startTracking',
   async ({ driverId }, { rejectWithValue }) => {
     try {
+      const { status } = await Location.requestBackgroundPermissionsAsync();
+      if (status !== 'granted') return rejectWithValue('Background location permission denied');
+
       // Define the background task
       TaskManager.defineTask(LOCATION_TRACKING, ({ data, error }) => {
         if (error) {

@@ -39,14 +39,14 @@ const OnboardingScreen = ({ navigation }) => {
       id: 2,
       icon: 'speedometer-outline',
       iconColor: COLORS.warning,
-      title: 'World-First Fuel Intelligence',
-      subtitle: 'Know Your Profit Before You Drive',
-      description: 'Our exclusive fuel cost estimation shows your exact profit after expenses - the only platform with this feature.',
+      title: 'Trip cost estimates',
+      subtitle: 'Estimate expenses before bidding',
+      description: 'Review estimated trip expenses when choosing a fare.',
       features: [
-        'Real-time fuel price integration',
-        'AI learning from your driving patterns',
-        '50+ vehicle efficiency database',
-        'Profit analysis for every ride'
+        'Fuel price and source',
+        'Estimated trip mileage',
+        'Vehicle efficiency estimates',
+        'Estimated fuel expense'
       ]
     },
     {

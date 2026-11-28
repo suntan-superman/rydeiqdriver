@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+throw new Error('Legacy maintenance entry point disabled during AR-01. See AR-01 completion report.');
 
 /**
  * Simple Ride Cleanup Script

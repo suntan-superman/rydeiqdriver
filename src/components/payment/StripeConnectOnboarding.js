@@ -54,6 +54,7 @@ const StripeConnectOnboarding = ({ onboardingComplete }) => {
       setLoading(true);
 
       const functions = getFunctions();
+      if (functions.app.options.projectId !== 'demo-anyryde-ar02') throw new Error('Live payments are disabled. Use the local simulated ride flow.');
       const createAccountFn = httpsCallable(functions, 'createDriverConnectAccount');
 
       const result = await createAccountFn({

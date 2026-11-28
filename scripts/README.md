@@ -1,5 +1,7 @@
 # AnyRyde Scripts Documentation
 
+**AR-01 operator status.** The sync, merge and bulk ride cleanup commands below are retired and exit before I/O. Use the workspace `firebase.json` for emulator verification. The notification cleanup replacement defaults to preview and accepts an explicit project and reviewed digest. The examples below document historical behavior. See the [completion report](../../AR-01_COMPLETION_REPORT.md) for current operating instructions.
+
 ## 🔄 Multi-Codebase Sync Scripts (NEW - Video Recording Feature)
 
 ### Quick Start: Master Sync Tool

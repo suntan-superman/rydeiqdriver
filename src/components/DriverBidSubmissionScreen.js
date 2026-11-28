@@ -739,27 +739,12 @@ const DriverBidSubmissionScreen = ({
         : currentBid - adjustment;
     }
     
-    // ✅ FAIL-SAFE: Enforce minimum and maximum bid amounts
-    newBid = Math.max(MIN_BID_AMOUNT, Math.min(MAX_BID_AMOUNT, newBid));
-    
-    // Show alert if minimum reached
-    if (newBid === MIN_BID_AMOUNT && direction === 'decrease') {
+    if (newBid < MIN_BID_AMOUNT || newBid > MAX_BID_AMOUNT) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      Alert.alert(
-        'Minimum Bid Reached', 
-        `Cannot go below $${MIN_BID_AMOUNT.toFixed(2)}`
-      );
+      Alert.alert('Bid outside limits', `Enter a bid between $${MIN_BID_AMOUNT} and $${MAX_BID_AMOUNT}.`);
+      return;
     }
-    
-    // Show alert if maximum reached
-    if (newBid === MAX_BID_AMOUNT && direction === 'increase') {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      Alert.alert(
-        'Maximum Bid Reached', 
-        `Cannot exceed $${MAX_BID_AMOUNT.toFixed(2)}`
-      );
-    }
-    
+
     // Update bid amount
     setCustomBidAmount(newBid.toFixed(2));
     setCurrentPrice(newBid);

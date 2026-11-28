@@ -189,11 +189,11 @@ class ProfilePictureService {
       
       // Upload to Firebase Storage
       const snapshot = await uploadBytes(storageRef, blob);
-      console.log('📸 Upload completed:', snapshot);
+
       
       // Get download URL
       const downloadURL = await getDownloadURL(snapshot.ref);
-      console.log('📸 Download URL:', downloadURL);
+
       
       // Update Firebase Auth photoURL
       const { auth } = await import('@/services/firebase/config');

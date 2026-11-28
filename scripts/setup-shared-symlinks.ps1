@@ -1,3 +1,4 @@
+throw 'Retired absolute-link setup. Use the workspace firebase.json.'
 # Setup Symbolic Links for Shared Firebase Backend
 # This creates symbolic links that point to shared folders
 # 

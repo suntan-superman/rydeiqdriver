@@ -1,21 +1,12 @@
 const admin = require('firebase-admin');
-const fs = require('fs');
-const path = require('path');
 
-// Path to your service account key file
-const serviceAccountPath = path.resolve(__dirname, 'firebase-service-account.json');
-
-if (!fs.existsSync(serviceAccountPath)) {
-  console.error(`❌ Error: Service account key file not found at ${serviceAccountPath}`);
-  process.exit(1);
+// Use short-lived application default credentials for the selected project.
+const projectId = process.env.GCLOUD_PROJECT;
+if (projectId !== 'ryde-9d4bf' && !(projectId === 'demo-anyryde-ar01' && process.env.FIRESTORE_EMULATOR_HOST === '127.0.0.1:18280')) {
+  throw new Error('Set GCLOUD_PROJECT explicitly to the intended AnyRyde project.');
 }
-
-const serviceAccount = require(serviceAccountPath);
-
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
-  databaseURL: `https://${serviceAccount.project_id}.firebaseio.com`
-});
+if (projectId !== 'demo-anyryde-ar01') throw new Error('Migration and seed tools require the local demo emulator.');
+admin.initializeApp({ projectId, credential: admin.credential.applicationDefault() });
 
 const db = admin.firestore();
 

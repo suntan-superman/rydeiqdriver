@@ -1,3 +1,5 @@
+@echo Retired absolute-link setup. Use the workspace firebase.json.
+@exit /b 1
 @echo off
 REM Setup Symbolic Links for Shared Firebase Backend
 REM This creates junctions (Windows symlinks) that point to shared folders
