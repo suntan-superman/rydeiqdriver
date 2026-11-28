@@ -163,7 +163,7 @@ export default function DriverApp() {
             </Text>
             <Text style={{ color: c.muted }}>
               {s?.local
-                ? 'Bakersfield · Local simulation'
+                ? 'Bakersfield · Simulated rides'
                 : 'Bakersfield · Pre-launch'}
             </Text>
           </View>

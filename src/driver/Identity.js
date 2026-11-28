@@ -87,14 +87,14 @@ export function Identity({ auth }) {
           title={signup ? 'Create account' : 'Sign in'}
           onPress={() => run(false)}
         />
-        <Button
+        {process.env.EXPO_PUBLIC_STANDARD_DEMO === '1' && (<Button
           secondary
           title={signup ? 'Use existing account' : 'Register as a driver'}
           onPress={() => {
             S(!signup);
             M('');
           }}
-        />
+        />)}
         <Button
           secondary
           disabled={busy}

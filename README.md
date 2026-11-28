@@ -2,6 +2,10 @@
 
 Ride discovery, driver offers, trip tracking and earnings. Use the package Yarn lockfile for dependency installation. Configure client Firebase settings using the names read by the local Firebase initialization module. Mobile builds need their public settings supplied through the EAS build environment. Never put service-account or payment-provider secrets in a client bundle.
 
+## Testing against Firebase
+
+Use the matching app's public Firebase and Google Maps values in an ignored `.env` or EAS build environment. Set `EXPO_PUBLIC_FIREBASE_PROJECT_ID=ryde-9d4bf` and `EXPO_PUBLIC_STANDARD_DEMO=0`. Sign in with the designated test account. Simulated bookings and settlement use the project's isolated test records. The emulator instructions below apply only to optional developer regressions.
+
 ## Available scripts
 
 | Command | Manifest entry |

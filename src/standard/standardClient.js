@@ -28,24 +28,32 @@ const projectId = 'demo-anyryde-ar02';
 let services;
 export function standardClient(host) {
   if (services) return services;
-  const app =
-    getApps().find((a) => a.name === projectId) ||
-    initializeApp(
-      { projectId, apiKey: 'demo-anyryde', appId: '1:1:web:demo' },
-      projectId,
-    );
-  const auth = getReactNativePersistence
+  let auth, db, fn;
+  if (host) {
+    const app =
+      getApps().find((a) => a.name === projectId) ||
+      initializeApp(
+        { projectId, apiKey: 'demo-anyryde', appId: '1:1:web:demo' },
+        projectId,
+      );
+    auth = getReactNativePersistence
       ? initializeAuth(app, {
           persistence: getReactNativePersistence(AsyncStorage),
         })
-      : getAuth(app),
-    db = getFirestore(app),
+      : getAuth(app);
+    db = getFirestore(app);
     fn = getFunctions(app);
-  connectAuthEmulator(auth, 'http://' + host + ':19099', {
-    disableWarnings: true,
-  });
-  connectFirestoreEmulator(db, host, 18280);
-  connectFunctionsEmulator(fn, host, 15001);
+    connectAuthEmulator(auth, 'http://' + host + ':19099', {
+      disableWarnings: true,
+    });
+    connectFirestoreEmulator(db, host, 18280);
+    connectFunctionsEmulator(fn, host, 15001);
+  } else {
+    auth = require('../services/firebase/config').auth;
+    if (auth?.app.options.projectId !== 'ryde-9d4bf') throw Error('Configure AnyRyde Firebase client settings.');
+    db = doc(getFirestore(auth.app), 'integrationTests/standard');
+    fn = getFunctions(auth.app);
+  }
   const call = httpsCallable(fn, 'standardRide');
   services = {
     auth,

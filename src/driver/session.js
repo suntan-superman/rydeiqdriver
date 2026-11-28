@@ -14,7 +14,7 @@ export function service() {
   if (singleton) return singleton;
   const local = demo
     ? standardClient(emulatorHost(Platform.OS))
-    : null;
+    : standardClient();
   const auth = demo ? local.auth : require('../services/firebase/config').auth,
     workspace = httpsCallable(
       local?.fn || getFunctions(auth.app),
