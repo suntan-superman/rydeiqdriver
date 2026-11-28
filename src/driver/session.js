@@ -53,7 +53,7 @@ export function useDriver(s, uid) {
   const lock = useRef(false),
     pendingRef = useRef(null),
     appKey = 'ar05:' + uid,
-    local = s.local;
+    local = application?.simulationEnabled ? s.local : null;
   useEffect(() => {
     let alive = true;
     s.application()
@@ -183,7 +183,7 @@ export function useDriver(s, uid) {
   );
   return {
     uid,
-    s,
+    s: { ...s, local },
     profile,
     application,
     reliability,

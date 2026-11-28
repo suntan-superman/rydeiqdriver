@@ -260,7 +260,7 @@ export function Home({ data: d }) {
       <Card>
         <Type kind="heading">{online ? 'Online' : 'Offline'}</Type>
         <Type>
-          {eligible
+          {!d.s.local ? 'Simulated dispatch is not enabled for this account.' : eligible
             ? 'Verified for standard dispatch'
             : 'Dispatch eligibility unverified'}
         </Type>

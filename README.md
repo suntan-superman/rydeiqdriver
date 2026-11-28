@@ -29,7 +29,7 @@ cd ..
 
 ## Testing against Firebase
 
-Use the matching app's public Firebase and Google Maps values in an ignored `.env` or EAS build environment. Set `EXPO_PUBLIC_FIREBASE_PROJECT_ID=ryde-9d4bf` and `EXPO_PUBLIC_STANDARD_DEMO=0`. Sign in with the designated test account. Simulated bookings and settlement use the project's isolated test records. The emulator instructions below apply only to optional developer regressions.
+Use the matching app's public Firebase and Google Maps values in an ignored `.env` or EAS build environment. Set `EXPO_PUBLIC_FIREBASE_PROJECT_ID=ryde-9d4bf` and `EXPO_PUBLIC_STANDARD_DEMO=0`. Sign in with your existing AnyRyde email and password. An administrator can enable simulation for an existing account under Operations → Accounts → Simulated ride access. Simulated bookings and settlement use the project's isolated test records. The emulator instructions below apply only to optional developer regressions.
 
 ## Available scripts
 

@@ -161,11 +161,6 @@ export default function DriverApp() {
             <Text style={{ fontSize: 23, fontWeight: '800', color: c.ink }}>
               AnyRyde Driver
             </Text>
-            <Text style={{ color: c.muted }}>
-              {s?.local
-                ? 'Bakersfield · Simulated rides'
-                : 'Bakersfield · Pre-launch'}
-            </Text>
           </View>
           {err ? (
             <Type kind="error">{err}</Type>
