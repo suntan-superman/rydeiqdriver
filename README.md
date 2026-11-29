@@ -55,3 +55,20 @@ The multi-project checkout uses [the workspace configuration](../firebase.json) 
 Start from the app directory with `yarn install --frozen-lockfile` and `yarn start`. The [documentation index](docs/README.md) records earlier design and implementation work. Use current source, manifests and release evidence when determining feature availability.
 
 The two legacy ride cleanup commands exit before any database access. Use the operator notes in the completion report.
+
+### Google Maps on physical devices
+
+In the root of this checkout, create or edit the ignored file `.env.local`.
+On macOS use `nano .env.local`. On Windows use `notepad .env.local`.
+Supply the two public SDK keys from project `ryde-9d4bf`:
+
+```dotenv
+EXPO_PUBLIC_GOOGLE_MAPS_IOS_API_KEY=<AnyRyde Maps iOS>
+EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY=<AnyRyde Maps Android>
+```
+
+Use these values when generating the native configuration on the build machine.
+Address search and driving routes use the authenticated Firebase callable
+`anyRydeMaps`. Its separate secret is supplied privately by a deployment
+administrator with `firebase functions:secrets:set GOOGLE_MAPS_BACKEND_API_KEY --project ryde-9d4bf`.
+Keep the backend key out of mobile environment files.

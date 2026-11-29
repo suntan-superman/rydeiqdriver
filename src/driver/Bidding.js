@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { Button, Card, Field, Type, prices } from './design';
 import { key } from './session';
+import {httpsCallable} from 'firebase/functions';
+import {position} from './Dashboard';
 export function RequestCard({ offer: o, data: d, now }) {
   const [fare, F] = useState(
       o.submittedCents != null ? (o.submittedCents / 100).toFixed(2) : '18.00',
@@ -10,6 +12,18 @@ export function RequestCard({ offer: o, data: d, now }) {
     [result, Q] = useState(null),
     [error, E] = useState('');
   const [miles, setMiles] = useState(''), [minutes, setMinutes] = useState('');
+  const [routing, setRouting] = useState('idle');
+  const hasRoute = o.approachSource === 'Google driving route';
+  const functions = d.s.local?.fn;
+  useEffect(() => {
+    if (!open || hasRoute || !functions) return;
+    let active = true;
+    setRouting('loading');
+    position().then(start => active && httpsCallable(functions,'anyRydeMaps')({op:'approach',rideId:o.id,start}))
+      .then(() => { if (active) setRouting('ready'); })
+      .catch(() => { if (active) setRouting('fallback'); });
+    return () => { active=false; };
+  }, [open,hasRoute,functions,o.id]);
   const needsApproach = !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes);
   const approach = useMemo(() => needsApproach && miles.trim() && minutes.trim() ?
     { miles: Number(miles), minutes: Number(minutes) } : null, [needsApproach, miles, minutes]);
@@ -31,7 +45,7 @@ export function RequestCard({ offer: o, data: d, now }) {
     let alive = true;
     Q(null);
     E('');
-    if (!open || expired) return;
+    if (!open || expired || (functions && !hasRoute && routing !== 'fallback')) return;
     if (needsApproach && (!approach || !Number.isFinite(approach.miles) || !Number.isFinite(approach.minutes))) {
       E('Enter your estimated distance and time to the pickup area.');
       return;
@@ -59,7 +73,7 @@ export function RequestCard({ offer: o, data: d, now }) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [token, open, expired, d.s.local, cents, o.id, overrides, needsApproach, approach]);
+  }, [token, open, expired, d.s.local, cents, o.id, overrides, needsApproach, approach, routing, hasRoute, functions]);
   const q = result?.token === token ? result.quote : null;
   return (
     <Card>
@@ -86,7 +100,9 @@ export function RequestCard({ offer: o, data: d, now }) {
         />
       ) : (
         <>
-          {needsApproach && <>
+          {!hasRoute && routing==='loading' && <Type>Calculating the driving route to pickup…</Type>}
+          {routing==='fallback' && <Type kind="hint">Driving route unavailable. Using a fallback pickup estimate.</Type>}
+          {needsApproach && (!functions || routing==='fallback') && <>
             <Field label="Miles to pickup area" value={miles} onChange={setMiles} keyboardType="decimal-pad" />
             <Field label="Minutes to pickup area" value={minutes} onChange={setMinutes} keyboardType="number-pad" />
           </>}
