@@ -4,8 +4,10 @@ import {
   Text,
   Pressable,
   ActivityIndicator,
+  Image,
   useColorScheme,
 } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -21,61 +23,85 @@ import { Account } from './Account';
 const Stack = createNativeStackNavigator(),
   Session = createContext(null),
   tabs = ['Home', 'Requests', 'Schedule', 'Earnings', 'Account'];
+const icons = {
+  Home: 'map-outline',
+  Requests: 'mail-outline',
+  Schedule: 'calendar-outline',
+  Earnings: 'wallet-outline',
+  Account: 'person-outline',
+};
 function Section({ navigation, route }) {
   const { data: d, appearance, setAppearance } = useContext(Session),
     name = route.name,
     c = useColors();
   return (
     <>
-      <Page>
-        {d.active && name !== 'Home' && (
-          <Button
-            title={
-              d.settings.notices === false
-                ? 'View active ride'
-                : 'Awarded trip · view active ride'
-            }
-            onPress={() => navigation.navigate('Home')}
-          />
-        )}
-        {name === 'Home' ? (
-          <Home data={d} />
-        ) : name === 'Requests' ? (
-          <Requests data={d} />
-        ) : name === 'Earnings' ? (
-          <Earnings data={d} />
-        ) : name === 'Account' ? (
-          <Account {...{ data: d, appearance, setAppearance }} />
-        ) : (
-          <>
-            <Type kind="title">Schedule</Type>
-            <Card>
-              <Type kind="heading">Upcoming commitments</Type>
-              <Type>
-                Scheduled and recurring dispatch are unavailable for standard
-                pilot rides.
+      {name === 'Home' ? (
+        <Home data={d} navigate={navigation.navigate} />
+      ) : (
+        <Page>
+          {d.active && name !== 'Home' && (
+            <Button
+              title={
+                d.settings.notices === false
+                  ? 'View active ride'
+                  : 'Awarded trip · view active ride'
+              }
+              onPress={() => navigation.navigate('Home')}
+            />
+          )}
+          {name === 'Requests' ? (
+            <Requests data={d} />
+          ) : name === 'Earnings' ? (
+            <Earnings data={d} />
+          ) : name === 'Account' ? (
+            <Account {...{ data: d, appearance, setAppearance }} />
+          ) : (
+            <>
+              <Type kind="title">Schedule</Type>
+              <Card>
+                <Type kind="heading">Upcoming commitments</Type>
+                <Type>
+                  Scheduled and recurring dispatch are unavailable for standard
+                  pilot rides.
+                </Type>
+              </Card>
+            </>
+          )}
+          {Object.entries(d.issues)
+            .filter(
+              ([section, value]) =>
+                value &&
+                (
+                  {
+                    Requests: ['bids', 'offers', 'trips'],
+                    Account: ['application', 'reliability', 'dispatch'],
+                  }[name] || []
+                ).includes(section),
+            )
+            .map(([section, value]) => (
+              <Type key={section} kind="error">
+                {section}: {value}
               </Type>
-            </Card>
-          </>
-        )}
-         {Object.entries(d.issues).filter(([section,value])=>value && ({
-          Home:['dispatch','trips','application'],Requests:['bids','offers','trips'],Account:['application','reliability','dispatch']
-        }[name]||[]).includes(section)).map(([section,value])=><Type key={section} kind="error">{section}: {value}</Type>)}
-        {d.message && <Type kind="hint">{d.message}</Type>}
-        {d.pending && !d.busy && (
-          <Button title="Retry interrupted request" onPress={d.retry} />
-        )}
-        {(d.message || Object.values(d.issues).some(Boolean) || d.settlements.error || d.personalHistory.error) ? (
-          <Button secondary title="Refresh records" onPress={d.refresh} />
-        ) : null}
-      </Page>
+            ))}
+          {d.message && <Type kind="hint">{d.message}</Type>}
+          {d.pending && !d.busy && (
+            <Button title="Retry interrupted request" onPress={d.retry} />
+          )}
+          {d.message ||
+          Object.values(d.issues).some(Boolean) ||
+          d.settlements.error ||
+          d.personalHistory.error ? (
+            <Button secondary title="Refresh records" onPress={d.refresh} />
+          ) : null}
+        </Page>
+      )}
       <View
         style={{
           backgroundColor: c.card,
           borderTopWidth: 1,
           borderColor: c.line,
           flexDirection: 'row',
-          flexWrap: 'wrap',
         }}
       >
         {tabs.map((tab) => (
@@ -85,7 +111,7 @@ function Section({ navigation, route }) {
             accessibilityState={{ selected: name === tab }}
             onPress={() => navigation.navigate(tab)}
             style={{
-              flexGrow: 1,
+              flex: 1,
               minHeight: 50,
               paddingHorizontal: 3,
               alignItems: 'center',
@@ -94,11 +120,16 @@ function Section({ navigation, route }) {
               borderColor: name === tab ? c.accent : 'transparent',
             }}
           >
+            <Ionicons
+              name={icons[tab]}
+              size={22}
+              color={name === tab ? c.accent : c.muted}
+            />
             <Text
               style={{
                 color: name === tab ? c.accent : c.muted,
                 fontWeight: '600',
-                fontSize: 14,
+                fontSize: 11,
               }}
             >
               {tab}
@@ -155,13 +186,20 @@ export default function DriverApp() {
           <StatusBar style={dark ? 'light' : 'dark'} />
           <View
             style={{
-              paddingHorizontal: 20,
-              paddingVertical: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              paddingHorizontal: 16,
+              paddingVertical: 8,
               borderBottomWidth: 1,
               borderColor: c.line,
             }}
           >
-            <Text style={{ fontSize: 23, fontWeight: '800', color: c.ink }}>
+            <Image
+              source={require('../../assets/app-icon-detailed.png')}
+              style={{ width: 28, height: 28, borderRadius: 8 }}
+            />
+            <Text style={{ fontSize: 18, fontWeight: '800', color: c.ink }}>
               AnyRyde Driver
             </Text>
           </View>
