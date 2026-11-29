@@ -9,6 +9,10 @@ export function RequestCard({ offer: o, data: d, now }) {
     [open, show] = useState(false),
     [result, Q] = useState(null),
     [error, E] = useState('');
+  const [miles, setMiles] = useState(''), [minutes, setMinutes] = useState('');
+  const needsApproach = !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes);
+  const approach = useMemo(() => needsApproach && miles.trim() && minutes.trim() ?
+    { miles: Number(miles), minutes: Number(minutes) } : null, [needsApproach, miles, minutes]);
   const cents = /^\d+(\.\d{1,2})?$/.test(fare)
     ? Math.round(Number(fare) * 100)
     : null;
@@ -21,13 +25,17 @@ export function RequestCard({ offer: o, data: d, now }) {
       ),
     [d.settings],
   );
-  const token = JSON.stringify([cents, overrides, o.revision || 0, o.id]);
+  const token = JSON.stringify([cents, overrides, approach, o.revision || 0, o.id]);
   const expired = now >= o.expiresAt;
   useEffect(() => {
     let alive = true;
     Q(null);
     E('');
     if (!open || expired) return;
+    if (needsApproach && (!approach || !Number.isFinite(approach.miles) || !Number.isFinite(approach.minutes))) {
+      E('Enter your estimated distance and time to the pickup area.');
+      return;
+    }
     if (!Number.isSafeInteger(cents) || cents < 100 || cents > 100000) {
       E('Enter a fare from $1.00 to $1,000.00 with up to two decimal places.');
       return;
@@ -41,6 +49,7 @@ export function RequestCard({ offer: o, data: d, now }) {
             key: key(),
             cents,
             overrides,
+            ...(approach ? { approach } : {}),
           })
           .then((v) => alive && Q({ ...v, token }))
           .catch((e) => alive && E(e.message)),
@@ -50,16 +59,16 @@ export function RequestCard({ offer: o, data: d, now }) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [token, open, expired, d.s.local, cents, o.id, overrides]);
+  }, [token, open, expired, d.s.local, cents, o.id, overrides, needsApproach, approach]);
   const q = result?.token === token ? result.quote : null;
   return (
     <Card>
       <Type kind="heading">{o.pickupArea || 'Standard passenger request'}</Type>
       <Type>
-        {o.pickupMiles} mi to pickup · {o.passengerMiles} passenger mi
+        {needsApproach ? 'Pickup estimate needed' : o.pickupMiles + ' mi to pickup'} · {o.passengerMiles} passenger mi
       </Type>
       <Type kind="hint">
-        {o.pickupMinutes} + {o.tripMinutes} min · {o.passengerCount || 1}{' '}
+        {needsApproach ? '' : o.pickupMinutes + ' +'} {o.tripMinutes} min · {o.passengerCount || 1}{' '}
         passenger(s) · standard service
       </Type>
       <Type kind="hint">
@@ -77,6 +86,10 @@ export function RequestCard({ offer: o, data: d, now }) {
         />
       ) : (
         <>
+          {needsApproach && <>
+            <Field label="Miles to pickup area" value={miles} onChange={setMiles} keyboardType="decimal-pad" />
+            <Field label="Minutes to pickup area" value={minutes} onChange={setMinutes} keyboardType="number-pad" />
+          </>}
           <Field
             label="Your fare in dollars"
             value={fare}
@@ -150,6 +163,7 @@ export function RequestCard({ offer: o, data: d, now }) {
                     expectedRevision: o.revision || 0,
                     confirmEstimate: result.estimateId,
                     overrides,
+                    ...(approach ? { approach } : {}),
                   })
                 }
               />
