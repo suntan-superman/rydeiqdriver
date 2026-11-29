@@ -236,6 +236,16 @@ function Settlement({ e, historical }) {
   );
 }
 export function Earnings({ data: d }) {
+  const [progress,setProgress]=useState(null);
+  useEffect(()=>{
+    let current=true;
+    if(d.application?.simulationEnabled)d.s.feeProgress().then(value=>current&&setProgress(value)).catch(()=>current&&setProgress(null));
+    return ()=>{current=false;};
+  },[d.s,d.application?.simulationEnabled,d.earnings]);
+  const schedule=progress && (progress.schedule.services.standard||progress.schedule.defaultSchedule);
+  const tiers=schedule?.tiers||[];
+  const index=progress?tiers.reduce((i,t,j)=>progress.activity.rides>=t.rides || progress.activity.gross>=t.gross?j:i,-1):-1;
+  const next=tiers[index+1];
   const [period, P] = useState('Today');
   const since = new Date();
   since.setHours(0, 0, 0, 0);
@@ -245,6 +255,10 @@ export function Earnings({ data: d }) {
   return (
     <>
       <ScreenTitle>Earnings</ScreenTitle>
+      {index>=0 && <Card><Type>{tiers[index].name} · simulated fee tier</Type>
+        <Type kind="hint">Last 30 days · {progress.activity.rides} rides · {prices(progress.activity.gross)} gross. Older rides roll off.</Type>
+        {next && <Type kind="hint">Next tier at {next.rides} rides or {prices(next.gross)} gross.</Type>}
+      </Card>}
       <Segments
         items={['Today', '7 days', 'Month']}
         value={period}

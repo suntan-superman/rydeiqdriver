@@ -24,6 +24,7 @@ export function service() {
   const account = ownWorkspace(workspace,auth,'driver');
   singleton = {
     auth,local,
+    feeProgress: () => account({op:"driverFeeProgress"}),
     vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
     economics: epaId => account({op:'economics',...(epaId?{epaId}:{})}),
     application: () => account({op:'load'}),

@@ -272,6 +272,9 @@ export function RequestCard({ offer: o, data: d, now }) {
                     label="Estimated driving"
                     value={q.miles.toFixed(2) + ' mi · ' + q.minutes + ' min'}
                   />
+                  <Row label="AnyRyde fee" value={prices(q.deductionCents)} />
+                  {q.fee && <Type kind="hint">{q.fee.tier} · {q.fee.bps / 100}% nominal · {q.fee.effectiveBps / 100}% effective{q.fee.floorApplied ? ' · minimum fee applied' : ''}</Type>}
+                  {q.estimatedNetCents < 0 && <Type kind="error">Estimated expenses exceed your payout.</Type>}
                   <Row label="Driver payout" value={prices(q.payoutCents)} />
                   <Row
                     label="Vehicle expenses"
