@@ -25,6 +25,7 @@ export function service() {
   singleton = {
     auth,local,
     vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
+    economics: epaId => account({op:'economics',...(epaId?{epaId}:{})}),
     application: () => account({op:'load'}),
     personal: section => account({op:'personalRecords',section}),
   };
@@ -43,6 +44,12 @@ export function useDriver(s, uid) {
     [pending, U] = useState(null),
     [busy, B] = useState(false),
     [generation, G] = useState(0);
+  const [economics, setEconomics]=useState(null),[economicsError,setEconomicsError]=useState('');
+  useEffect(()=>{
+    let current=true;
+    if(application) s.economics().then(v=>{if(current){setEconomics(v);setEconomicsError('');}}).catch(()=>{if(current)setEconomicsError('Automatic vehicle data is unavailable.');});
+    return ()=>{current=false;};
+  },[s,application]);
   const personalHistory = usePersonalRecords(s,'history',uid,generation);
   const settlements = usePersonalRecords(s,'settlements',uid,generation);
   const [issues, setIssues] = useState({});
@@ -179,7 +186,7 @@ export function useDriver(s, uid) {
     (t) => !['completed', 'cancelled', 'expired'].includes(t.status),
   );
   return {
-    uid, personalHistory, settlements, issues,
+    uid, economics, economicsError, setEconomics, personalHistory, settlements, issues,
     s: { ...s, local },
     profile,
     application,

@@ -11,7 +11,7 @@ export default function RideMap({ point, driver }) {
       <Type kind="heading">{p ? 'Trip location' : 'Bakersfield'}</Type>
       <Type kind="hint">
         {p
-          ? p.latitude.toFixed(4) + ', ' + p.longitude.toFixed(4)
+          ? 'Location available in the native map'
           : 'Native map available on iOS and Android'}
       </Type>
     </View>

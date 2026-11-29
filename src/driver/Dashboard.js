@@ -14,6 +14,7 @@ import * as Location from 'expo-location';
 import { Button, Card, Type, prices, useColors } from './design';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { Row, Segments, readable, ScreenTitle } from './Controls';
 import RideMap from './RideMap';
 import { key } from './session';
 const stages = {
@@ -99,119 +100,167 @@ export function Totals({ d, period = 'Today', details = false }) {
       </View>
     );
   }
+  const valid = (key) => rows.every((e) => Number.isFinite(e[key]));
+  const payout = valid('amountCents') ? sum('amountCents') : null;
+  const net =
+    payout != null && (full || !rows.length) ? payout - (expenses || 0) : null;
+  const cash = (value) =>
+    Number.isFinite(value) ? prices(value) : 'Unavailable';
+  const metrics = [
+    ['Completed rides', rows.length],
+    [
+      'Driving mileage',
+      full
+        ? rows.reduce((v, e) => v + e.estimate.miles, 0).toFixed(1) + ' mi'
+        : rows.length
+          ? 'Unavailable'
+          : '0 mi',
+    ],
+    ['Online time', 'Unavailable'],
+    [
+      'Net / active hour',
+      cash(
+        net !== null && activeSeconds > 0
+          ? Math.round((net * 3600) / activeSeconds)
+          : null,
+      ),
+    ],
+  ];
   return (
     <>
       <Card>
-        <Type kind="heading">{period} · simulated earnings</Type>
-        <Type kind="price">{prices(sum('amountCents'))} payout</Type>
-        <Type>
-          {rows.length} completed · gross {prices(gross)} · deduction{' '}
-          {prices(sum('deductionCents'))}
-        </Type>
-        <Type>
-          Estimated vehicle expenses ·{' '}
-          {expenses !== null
-            ? prices(expenses)
-            : rows.length
-              ? 'Unavailable'
-              : '$0.00'}
-        </Type>
-        <Type>
-          Estimated net before taxes ·{' '}
-          {expenses !== null
-            ? prices(sum('amountCents') - expenses)
-            : rows.length
-              ? 'Unavailable'
-              : '$0.00'}
-        </Type>
-        {full && (
-          <Type kind="hint">
-            {rows.reduce((a, e) => a + e.estimate.miles, 0).toFixed(1)}{' '}
-            estimated mi · {mins} estimated driving min ·{' '}
-            {prices(Math.round(((sum('amountCents') - expenses) * 60) / mins))}
-            /estimated driving hour
-          </Type>
-        )}
-        {details && full && activeSeconds > 0 && (
-          <Type kind="hint">
-            {prices(
-              Math.round(
-                ((sum('amountCents') - expenses) * 3600) / activeSeconds,
-              ),
-            )}{' '}
-            estimated net per measured active hour.
-          </Type>
-        )}
-        <Type kind="hint">
-          Online hours unavailable.{' '}
-          {rows.length > 0 &&
-          rows.every((e) => Number.isFinite(e.activeSeconds))
-            ? 'Measured active trip time: ' +
-              Math.round(rows.reduce((a, e) => a + e.activeSeconds, 0) / 60) +
-              ' min.'
-            : 'Measured active trip time unavailable.'}
-        </Type>
-      </Card>
-      {details &&
-        d.earnings
-          .filter((e) => rows.includes(e) || !e.settledAt)
-          .map((e) => (
-            <Card key={e.id}>
-              <Type kind="heading">
-                {e.settledAt?.toDate().toLocaleDateString() ||
-                  'Undated settlement'}
-              </Type>
-              <Type>
-                Trip {e.id} · payout {prices(e.amountCents)}
-              </Type>
-              <Type kind="hint">
-                {e.estimate
-                  ? 'Energy ' +
-                    prices(e.estimate.energyCents) +
-                    ' · wear ' +
-                    prices(e.estimate.wearCents)
-                  : 'Historical expense estimate unavailable'}
-              </Type>
-            </Card>
+        <Type kind="hint">{period} · simulated settlements</Type>
+        <Row label="Driver payout" value={cash(payout)} />
+        <Row label="Estimated net before taxes" value={cash(net)} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', rowGap: 8 }}>
+          {metrics.map(([k, v]) => (
+            <View key={k} style={{ width: '50%' }}>
+              <Type>{v}</Type>
+              <Type kind="hint">{k}</Type>
+            </View>
           ))}
+        </View>
+      </Card>
+      <Card>
+        {[
+          ['Gross fares', gross],
+          [
+            'Platform deductions',
+            valid('deductionCents') ? sum('deductionCents') : null,
+          ],
+          ['Driver payout', payout],
+          [
+            'Fuel or energy',
+            full
+              ? rows.reduce((v, e) => v + e.estimate.energyCents, 0)
+              : rows.length
+                ? null
+                : 0,
+          ],
+          [
+            'Vehicle wear',
+            full
+              ? rows.reduce((v, e) => v + e.estimate.wearCents, 0)
+              : rows.length
+                ? null
+                : 0,
+          ],
+          ['Estimated net', net],
+        ].map(([k, v]) => (
+          <Row key={k} label={k} value={cash(v)} />
+        ))}
+      </Card>
+      {rows.map((e) => (
+        <Settlement key={e.id} e={e} />
+      ))}{' '}
     </>
+  );
+}
+function Settlement({ e, historical }) {
+  const [open, select] = useState(false);
+  const time = historical ? e.time : e.settledAt?.toMillis();
+  return (
+    <Card>
+      <Row
+        label={time ? new Date(time).toLocaleString() : 'Undated settlement'}
+        value={
+          Number.isFinite(e.amountCents) ? prices(e.amountCents) : 'Unavailable'
+        }
+        onPress={() => select(!open)}
+      />
+      {open && (
+        <>
+          <Type kind="hint">
+            {historical ? 'Historical settlement' : 'Simulated settlement'}
+          </Type>
+          <Row
+            label="Gross fare"
+            value={
+              Number.isFinite(e.grossCents)
+                ? prices(e.grossCents)
+                : 'Unavailable'
+            }
+          />
+          <Row
+            label="Mileage"
+            value={
+              Number.isFinite(e.estimate?.miles)
+                ? e.estimate.miles.toFixed(2) + ' mi'
+                : 'Unavailable'
+            }
+          />
+          <Row
+            label="Energy"
+            value={
+              Number.isFinite(e.estimate?.energyCents)
+                ? prices(e.estimate.energyCents)
+                : 'Unavailable'
+            }
+          />
+          <Row
+            label="Wear"
+            value={
+              Number.isFinite(e.estimate?.wearCents)
+                ? prices(e.estimate.wearCents)
+                : 'Unavailable'
+            }
+          />
+          {!!e.estimate && (
+            <Type kind="hint">
+              {e.estimate.efficiencySource} · {e.estimate.priceSource}
+            </Type>
+          )}
+        </>
+      )}
+    </Card>
   );
 }
 export function Earnings({ data: d }) {
   const [period, P] = useState('Today');
+  const since = new Date();
+  since.setHours(0, 0, 0, 0);
+  if (period === '7 days') since.setDate(since.getDate() - 6);
+  if (period === 'Month') since.setDate(1);
+  const history = d.settlements.rows.filter((e) => !e.time || e.time >= +since);
   return (
     <>
-      <Type kind="title">Earnings</Type>
-      <Card>
-        <Type kind="heading">Personal settlements</Type>
-        {d.settlements.loading ? (
-          <Type>Loading settlements…</Type>
-        ) : d.settlements.error ? (
-          <Type kind="error">Settlements: {d.settlements.error}</Type>
-        ) : d.settlements.rows.length ? (
-          d.settlements.rows.map((v) => (
-            <Type key={v.id}>
-              Trip {v.rideId} ·{' '}
-              {v.amountCents == null
-                ? 'Amount not recorded'
-                : prices(v.amountCents)}{' '}
-              {v.status}
-            </Type>
-          ))
-        ) : (
-          <Type>No historical settlements recorded.</Type>
-        )}
-      </Card>
-      {['Today', '7 days', 'Month'].map((k) => (
-        <Button
-          key={k}
-          secondary
-          selected={k === period}
-          title={k + (k === period ? ' ✓' : '')}
-          onPress={() => P(k)}
-        />
-      ))}
+      <ScreenTitle>Earnings</ScreenTitle>
+      <Segments
+        items={['Today', '7 days', 'Month']}
+        value={period}
+        onChange={P}
+      />
       <Totals d={d} period={period} details />
+      <Type kind="heading">Historical settlements</Type>
+      {d.settlements.error ? (
+        <Type>{d.settlements.error}</Type>
+      ) : d.settlements.loading ? (
+        <Type>Loading settlements…</Type>
+      ) : history.length ? (
+        history.map((e) => <Settlement key={e.id} e={e} historical />)
+      ) : (
+        <Type>No historical settlements for this period.</Type>
+      )}
     </>
   );
 }
@@ -452,7 +501,7 @@ export function Home({ data: d, navigate }) {
               {trip && (
                 <Card>
                   <Type kind="heading">
-                    {trip.pickup} → {trip.dropoff}
+                    {readable(trip.pickup)} → {readable(trip.dropoff)}
                   </Type>
                   <Type>
                     Agreed fare {prices(trip.acceptedBid.quote.totalCents)} ·

@@ -1,17 +1,27 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View } from 'react-native';
-import { Button, Card, Field, Type, prices } from './design';
+import {
+  View,
+  Modal,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Row, Segments, readable, ScreenTitle } from './Controls';
+import { Button, Card, Field, Type, prices, useColors } from './design';
 import { key } from './session';
-import {httpsCallable} from 'firebase/functions';
-import {position} from './Dashboard';
+import { httpsCallable } from 'firebase/functions';
+import { position } from './Dashboard';
 export function RequestCard({ offer: o, data: d, now }) {
   const [fare, F] = useState(
       o.submittedCents != null ? (o.submittedCents / 100).toFixed(2) : '18.00',
     ),
     [open, show] = useState(false),
+    [details, expand] = useState(false),
     [result, Q] = useState(null),
     [error, E] = useState('');
-  const [miles, setMiles] = useState(''), [minutes, setMinutes] = useState('');
+  const [miles, setMiles] = useState(''),
+    [minutes, setMinutes] = useState('');
   const [routing, setRouting] = useState('idle');
   const hasRoute = o.approachSource === 'Google driving route';
   const functions = d.s.local?.fn;
@@ -19,14 +29,34 @@ export function RequestCard({ offer: o, data: d, now }) {
     if (!open || hasRoute || !functions) return;
     let active = true;
     setRouting('loading');
-    position().then(start => active && httpsCallable(functions,'anyRydeMaps')({op:'approach',rideId:o.id,start}))
-      .then(() => { if (active) setRouting('ready'); })
-      .catch(() => { if (active) setRouting('fallback'); });
-    return () => { active=false; };
-  }, [open,hasRoute,functions,o.id]);
-  const needsApproach = !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes);
-  const approach = useMemo(() => needsApproach && miles.trim() && minutes.trim() ?
-    { miles: Number(miles), minutes: Number(minutes) } : null, [needsApproach, miles, minutes]);
+    position()
+      .then(
+        (start) =>
+          active &&
+          httpsCallable(
+            functions,
+            'anyRydeMaps',
+          )({ op: 'approach', rideId: o.id, start }),
+      )
+      .then(() => {
+        if (active) setRouting('ready');
+      })
+      .catch(() => {
+        if (active) setRouting('fallback');
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, hasRoute, functions, o.id]);
+  const needsApproach =
+    !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes);
+  const approach = useMemo(
+    () =>
+      needsApproach && miles.trim() && minutes.trim()
+        ? { miles: Number(miles), minutes: Number(minutes) }
+        : null,
+    [needsApproach, miles, minutes],
+  );
   const cents = /^\d+(\.\d{1,2})?$/.test(fare)
     ? Math.round(Number(fare) * 100)
     : null;
@@ -39,14 +69,30 @@ export function RequestCard({ offer: o, data: d, now }) {
       ),
     [d.settings],
   );
-  const token = JSON.stringify([cents, overrides, approach, o.revision || 0, o.id]);
+  const token = JSON.stringify([
+    cents,
+    overrides,
+    approach,
+    o.revision || 0,
+    o.id,
+  ]);
   const expired = now >= o.expiresAt;
   useEffect(() => {
     let alive = true;
     Q(null);
     E('');
-    if (!open || expired || (functions && !hasRoute && routing !== 'fallback')) return;
-    if (needsApproach && (!approach || !Number.isFinite(approach.miles) || !Number.isFinite(approach.minutes))) {
+    if (
+      expired ||
+      (!open && needsApproach) ||
+      (open && functions && !hasRoute && routing !== 'fallback')
+    )
+      return;
+    if (
+      needsApproach &&
+      (!approach ||
+        !Number.isFinite(approach.miles) ||
+        !Number.isFinite(approach.minutes))
+    ) {
       E('Enter your estimated distance and time to the pickup area.');
       return;
     }
@@ -73,136 +119,236 @@ export function RequestCard({ offer: o, data: d, now }) {
       alive = false;
       clearTimeout(timer);
     };
-  }, [token, open, expired, d.s.local, cents, o.id, overrides, needsApproach, approach, routing, hasRoute, functions]);
+  }, [
+    token,
+    open,
+    expired,
+    d.s.local,
+    cents,
+    o.id,
+    d.economics,
+    overrides,
+    needsApproach,
+    approach,
+    routing,
+    hasRoute,
+    functions,
+  ]);
   const q = result?.token === token ? result.quote : null;
+  const c = useColors();
+  const pickup = readable(o.pickupArea, 'Pickup area unavailable'),
+    destination = readable(o.destinationArea, 'Destination area unavailable');
+  const route = needsApproach
+    ? 'Pickup estimate unavailable'
+    : o.pickupMeters === 0 && o.pickupMinutes === 0
+      ? 'Already at pickup · Google route'
+      : (o.pickupMiles === 0 && o.pickupMeters !== 0
+          ? '<0.01'
+          : o.pickupMiles) +
+        ' mi / ' +
+        o.pickupMinutes +
+        ' min to pickup';
+  const submit = async () => {
+    if (
+      q &&
+      (await d.send('bid', o.id, {
+        cents,
+        expectedRevision: o.revision || 0,
+        confirmEstimate: result.estimateId,
+        overrides,
+        ...(approach ? { approach } : {}),
+      }))
+    )
+      show(false);
+  };
   return (
     <Card>
-      <Type kind="heading">{o.pickupArea || 'Standard passenger request'}</Type>
-      <Type>
-        {needsApproach ? 'Pickup estimate needed' : o.pickupMiles + ' mi to pickup'} · {o.passengerMiles} passenger mi
+      <Type kind="heading">{pickup}</Type>
+      <Type>{destination}</Type>
+      <Type kind="hint">
+        {route} · {o.passengerMiles} mi / {o.tripMinutes} min trip
       </Type>
       <Type kind="hint">
-        {needsApproach ? '' : o.pickupMinutes + ' +'} {o.tripMinutes} min · {o.passengerCount || 1}{' '}
-        passenger(s) · standard service
+        {o.passengerCount || 1} passenger(s) · Standard · expires{' '}
+        {new Date(o.expiresAt).toLocaleTimeString([], {
+          hour: 'numeric',
+          minute: '2-digit',
+        })}
       </Type>
       <Type kind="hint">
-        {o.approachSource || 'Estimated approach'} · expires{' '}
-        {new Date(o.expiresAt).toLocaleTimeString()}
+        Operating cost ·{' '}
+        {q
+          ? prices(q.energyCents + q.wearCents)
+          : o.costEstimate
+            ? prices(o.costEstimate.energyCents + o.costEstimate.wearCents)
+            : needsApproach
+              ? 'Requires pickup estimate'
+              : 'Calculating…'}
       </Type>
-      {o.submittedCents != null && (
-        <Type>Outstanding bid · {prices(o.submittedCents)}</Type>
-      )}
-      {!open ? (
-        <Button
-          disabled={expired}
-          title={expired ? 'Request expired' : 'Review trip economics'}
-          onPress={() => show(true)}
-        />
-      ) : (
-        <>
-          {!hasRoute && routing==='loading' && <Type>Calculating the driving route to pickup…</Type>}
-          {routing==='fallback' && <Type kind="hint">Driving route unavailable. Using a fallback pickup estimate.</Type>}
-          {needsApproach && (!functions || routing==='fallback') && <>
-            <Field label="Miles to pickup area" value={miles} onChange={setMiles} keyboardType="decimal-pad" />
-            <Field label="Minutes to pickup area" value={minutes} onChange={setMinutes} keyboardType="number-pad" />
-          </>}
-          <Field
-            label="Your fare in dollars"
-            value={fare}
-            onChange={F}
-            keyboardType="decimal-pad"
-          />
-          <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-            {[-100, 100].map((delta) => (
-              <Button
-                key={delta}
-                secondary
-                title={delta < 0 ? '− $1' : '+ $1'}
-                disabled={
-                  !Number.isSafeInteger(cents) ||
-                  cents + delta < 100 ||
-                  cents + delta > 100000
-                }
-                onPress={() => F(((cents + delta) / 100).toFixed(2))}
-              />
-            ))}
-          </View>
-          {error && <Type kind="error">{error}</Type>}
-          {!q && !error && !expired && <Type>Updating estimate…</Type>}
-          {q && (
-            <>
-              <Type kind="price">
-                {prices(q.estimatedNetCents)} estimated net
-              </Type>
-              <Type>
-                {prices(q.estimatedHourlyCents)} per estimated driving hour ·
-                before taxes
-              </Type>
-              <Type>
-                Gross {prices(q.driverFareCents)} · deduction{' '}
-                {prices(q.deductionCents)} · payout {prices(q.payoutCents)}
-              </Type>
-              <Type>
-                Energy {prices(q.energyCents)} + wear {prices(q.wearCents)} ={' '}
-                {prices(q.energyCents + q.wearCents)} estimated expenses
-              </Type>
+      <Row
+        label={
+          o.submittedCents != null
+            ? 'Review bid · ' + prices(o.submittedCents)
+            : 'Review and bid'
+        }
+        onPress={() => show(true)}
+      />
+      <Modal
+        visible={open}
+        animationType="slide"
+        onRequestClose={() => show(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+          <KeyboardAvoidingView
+            style={{ flex: 1, paddingHorizontal: 16 }}
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          >
+            <Row
+              label="Back to requests"
+              icon="arrow-back"
+              onPress={() => show(false)}
+            />
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ gap: 8, paddingBottom: 16 }}
+            >
+              <Type kind="heading">{pickup}</Type>
+              <Type>{destination}</Type>
               <Type kind="hint">
-                Approach {prices(q.approachExpenseCents)} · passenger trip{' '}
-                {prices(q.passengerExpenseCents)} · {q.miles} mi · {q.minutes}{' '}
-                min
+                {route} · {o.passengerMiles} mi passenger trip
               </Type>
-              <Type kind="hint">
-                {q.efficiency} miles/{q.unit} ({q.efficiencySource}); {q.price}{' '}
-                dollars/{q.unit} ({q.priceSource}).{' '}
-                {q.priceAsOfMs
-                  ? 'Price dated ' +
-                    new Date(q.priceAsOfMs).toLocaleDateString()
-                  : 'Price date unavailable'}
-                . Excludes {q.excludes.toLowerCase()}. No labor valuation
-                included.
-              </Type>
-              {q.estimatedNetCents < 0 && (
-                <Type kind="error">
-                  This payout is below estimated vehicle expenses.
+              {!hasRoute && routing === 'loading' && (
+                <Type>Calculating pickup route…</Type>
+              )}
+              {routing === 'fallback' && (
+                <Type kind="hint">
+                  Automatic routing unavailable. Using a fallback estimate.
                 </Type>
               )}
-              <Button
-                disabled={expired || d.busy}
-                title={
-                  (o.submittedCents != null
-                    ? 'Revise bid · '
-                    : 'Submit bid · ') + prices(q.driverFareCents)
-                }
-                onPress={() =>
-                  d.send('bid', o.id, {
-                    cents,
-                    expectedRevision: o.revision || 0,
-                    confirmEstimate: result.estimateId,
-                    overrides,
-                    ...(approach ? { approach } : {}),
-                  })
-                }
+              {needsApproach && (!functions || routing === 'fallback') && (
+                <>
+                  <Field
+                    label="Estimated miles to pickup"
+                    value={miles}
+                    onChange={setMiles}
+                    keyboardType="decimal-pad"
+                  />
+                  <Field
+                    label="Estimated minutes to pickup"
+                    value={minutes}
+                    onChange={setMinutes}
+                    keyboardType="number-pad"
+                  />
+                </>
+              )}
+              <View
+                style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}
+              >
+                <Button
+                  secondary
+                  title="−"
+                  disabled={!cents || cents < 200}
+                  onPress={() => F(((cents - 100) / 100).toFixed(2))}
+                />
+                <View style={{ flex: 1 }}>
+                  <Field
+                    label="Your fare ($)"
+                    value={fare}
+                    onChange={F}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+                <Button
+                  secondary
+                  title="+"
+                  disabled={!cents || cents > 99900}
+                  onPress={() => F(((cents + 100) / 100).toFixed(2))}
+                />
+              </View>
+              {!!error && <Type kind="error">{error}</Type>}
+              {q && (
+                <>
+                  <Row
+                    label="Estimated driving"
+                    value={q.miles.toFixed(2) + ' mi · ' + q.minutes + ' min'}
+                  />
+                  <Row label="Driver payout" value={prices(q.payoutCents)} />
+                  <Row
+                    label="Vehicle expenses"
+                    value={prices(q.energyCents + q.wearCents)}
+                  />
+                  <Row
+                    label="Estimated net before taxes"
+                    value={prices(q.estimatedNetCents)}
+                  />
+                  <Row
+                    label="Net / estimated driving hour"
+                    value={prices(q.estimatedHourlyCents)}
+                  />
+                  <Row
+                    label="Expense details and sources"
+                    onPress={() => expand(!details)}
+                  />
+                  {details && (
+                    <>
+                      <Row label="Energy" value={prices(q.energyCents)} />
+                      <Row label="Wear" value={prices(q.wearCents)} />
+                      <Type kind="hint">
+                        {q.efficiency.toFixed(2)} mi/{q.unit} ·{' '}
+                        {q.efficiencySource}.{' '}
+                        {prices(Math.round(q.price * 100))}/{q.unit} ·{' '}
+                        {q.priceSource}{' '}
+                        {q.priceAsOfMs
+                          ? new Date(q.priceAsOfMs).toISOString().slice(0, 10)
+                          : ''}
+                        .
+                      </Type>
+                      <Type kind="hint">
+                        {q.approachSource}. Excludes {q.excludes.toLowerCase()}.
+                      </Type>
+                    </>
+                  )}
+                </>
+              )}
+              {o.submittedCents != null && (
+                <Row
+                  label="Withdraw bid"
+                  onPress={async () => {
+                    if (
+                      !d.busy &&
+                      (await d.send('withdraw', o.id, {
+                        expectedRevision: o.revision || 0,
+                      }))
+                    )
+                      show(false);
+                  }}
+                />
+              )}
+              <Row
+                label="Decline request"
+                onPress={async () => {
+                  if (
+                    !d.busy &&
+                    (await d.send('decline', o.id, {
+                      expectedRevision: o.revision || 0,
+                    }))
+                  )
+                    show(false);
+                }}
               />
-            </>
-          )}
-          {o.submittedCents != null && (
+              {!!d.message && <Type kind="hint">{d.message}</Type>}
+            </ScrollView>
             <Button
-              secondary
-              title="Withdraw bid"
-              onPress={() =>
-                d.send('withdraw', o.id, { expectedRevision: o.revision || 0 })
+              disabled={!q || expired || d.busy}
+              title={
+                (o.submittedCents != null ? 'Revise bid' : 'Submit bid') +
+                (q ? ' · ' + prices(cents) : '')
               }
+              onPress={submit}
             />
-          )}
-          <Button
-            secondary
-            title="Decline request"
-            onPress={() =>
-              d.send('decline', o.id, { expectedRevision: o.revision || 0 })
-            }
-          />
-        </>
-      )}
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </Modal>
     </Card>
   );
 }
@@ -212,44 +358,54 @@ export function Requests({ data: d }) {
     const id = setInterval(() => T(Date.now()), 3000);
     return () => clearInterval(id);
   }, []);
+  const [tab, setTab] = useState('Available');
+  const offers = d.offers.filter(
+    (o) =>
+      o.expiresAt > now &&
+      (tab === 'Available'
+        ? o.submittedCents == null
+        : o.submittedCents != null),
+  );
   return (
     <>
-      <Type kind="title">Requests</Type>
-      <Type kind="hint">Review and price trips while parked.</Type>
-        <Type kind="heading">Ride history</Type>
-        {d.personalHistory.loading ? <Type>Loading history…</Type> : d.personalHistory.error ? <Type kind="error">History: {d.personalHistory.error}</Type> :
-          d.personalHistory.rows.length ? d.personalHistory.rows.map(t=><Card key={t.id}><Type>{t.pickup || 'Pickup not recorded'} → {t.dropoff || 'Destination not recorded'}</Type><Type>{t.status}</Type></Card>) : <Type>No historical rides recorded.</Type>}
+      <ScreenTitle>Requests</ScreenTitle>
+      <Segments
+        items={['Available', 'My Bids']}
+        value={tab}
+        onChange={setTab}
+      />
       {!d.active &&
-        d.offers.map((o) => (
+        offers.map((o) => (
           <RequestCard key={o.id} offer={o} data={d} now={now} />
         ))}
-      {(d.active || !d.offers.length) && (
-        <Card>
-          <Type>
-            {d.active
-              ? 'New bidding resumes after this trip.'
+      {(d.active || !offers.length) && (
+        <Type>
+          {d.active
+            ? 'New bidding resumes after this trip.'
+            : tab === 'My Bids'
+              ? 'No outstanding bids.'
               : d.profile?.online
-                ? 'Waiting for eligible standard requests.'
-                : 'Go online to receive eligible requests.'}
-          </Type>
-        </Card>
+                ? 'Waiting for eligible requests.'
+                : 'Go online to receive requests.'}
+        </Type>
       )}
-      {d.history.length > 0 && <Type kind="heading">Bid activity</Type>}
-      {[...d.history]
-        .sort(
-          (a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0),
-        )
-        .map((h) => (
-          <Card key={h.id}>
-            <Type>
-              {['Submitted', 'Revised'].includes(h.state) && h.expiresAt <= now
-                ? 'Expired'
-                : h.state}
-              {h.cents ? ' · ' + prices(h.cents) : ''}
-            </Type>
-            <Type kind="hint">Trip {h.id}</Type>
-          </Card>
-        ))}
+      {tab === 'My Bids' &&
+        [...d.history]
+          .filter((h) => !offers.some((o) => o.id === h.id))
+          .sort(
+            (a, b) => (b.updatedAt?.seconds || 0) - (a.updatedAt?.seconds || 0),
+          )
+          .map((h) => (
+            <Row
+              key={h.id}
+              label={
+                ['Submitted', 'Revised'].includes(h.state) && h.expiresAt <= now
+                  ? 'Expired'
+                  : h.state
+              }
+              value={h.cents ? prices(h.cents) : null}
+            />
+          ))}
     </>
   );
 }

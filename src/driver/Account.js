@@ -1,8 +1,10 @@
-import {emulatorHost} from '../standard/emulatorHost';
+import { emulatorHost } from '../standard/emulatorHost';
 import React, { useState } from 'react';
-import { Linking, Platform, Image } from 'react-native';
+import { Linking, Platform, Image, Switch, View } from 'react-native';
 import { signOut } from 'firebase/auth';
-import { Button, Card, Field, Type } from './design';
+import { Row, Segments, readable, ScreenTitle } from './Controls';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useColors, Button, Card, Field, Type } from './design';
 export function Account({ data: d, appearance, setAppearance }) {
   const app = d.application,
     f = app?.fields || {},
@@ -11,6 +13,49 @@ export function Account({ data: d, appearance, setAppearance }) {
     [wear, W] = useState(String(d.settings.wearCentsPerMile ?? '')),
     [del, D] = useState(false),
     [vehicle, editVehicle] = useState(null);
+  const [page, open] = useState(''),
+    [matching, match] = useState(false);
+  const c = useColors(),
+    economics = d.economics,
+    title =
+      [f.year, f.make, f.model, f.trim].filter(Boolean).join(' ') ||
+      'Vehicle unavailable';
+  const date = (v) =>
+    v && Number.isFinite(Date.parse(v))
+      ? new Date(String(v).slice(0, 10) + 'T12:00:00').toLocaleDateString()
+      : 'Unavailable';
+  const menu = [
+    ['Personal information', 'person-outline'],
+    ['My vehicles', 'car-outline'],
+    ['Documents and credentials', 'documents-outline'],
+    ['Driver application', 'clipboard-outline'],
+    ['Operating expenses', 'calculator-outline'],
+    ['Reliability', 'stats-chart-outline'],
+    ['Trip history', 'time-outline'],
+    ['Appearance', 'contrast-outline'],
+    ['Notifications', 'notifications-outline'],
+    ['Safety and support', 'shield-outline'],
+    ['Driver agreement', 'document-text-outline'],
+    ['Privacy policy', 'lock-closed-outline'],
+    ['Manage account', 'settings-outline'],
+    ['Sign out', 'log-out-outline'],
+  ];
+  const logout = async () => {
+    if (d.s.local && d.profile?.online)
+      await Promise.race([
+        d
+          .send('availability', Date.now().toString(), { online: false })
+          .catch(() => false),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    await signOut(d.s.auth);
+  };
+  function choosePage(label){
+    if(label==='Operating expenses'){
+      E(String(d.settings.efficiency??''));P(String(d.settings.price??''));W(String(d.settings.wearCentsPerMile??''));
+    }
+    open(label);
+  }
   const url = (address) =>
     Linking.openURL(address).catch((e) => d.M(e.message));
   async function save() {
@@ -35,250 +80,480 @@ export function Account({ data: d, appearance, setAppearance }) {
     await d.save(values);
     d.M('Expense preferences saved on this device.');
   }
-  return (
-    <>
-      <Type kind="title">Account</Type>
-      <Card>
-        <Type kind="heading">{f.name || 'Driver profile'}</Type>
-        <Type>{d.s.auth.currentUser?.email}</Type>
-        <Type>
-          Application ·{' '}
-          {app?.status === 'submitted'
-            ? 'Submitted · awaiting review'
-            : app?.status || (d.issues.application?'Unavailable':'Loading')}
-        </Type>
-        {app?.profileLinkPending && <Type>A historical profile matches your email. Contact support to confirm its account link before editing.</Type>}
-        {app?.reason && <Type>{app.reason}</Type>}
-        {app?.status === 'draft' && (
-          <Type kind="hint">
-            Outstanding:{' '}
-            {[
-              'name',
-              'phone',
-              'license',
-              'year',
-              'make',
-              'model',
-              'licenseFile',
-              'insurance',
-              'registration',
-              'terms',
-            ]
-              .filter((k) => !f[k])
-              .join(', ') || 'Review and submit'}
-          </Type>
-        )}
-        <Type kind="hint">
-          Driver agreement · {f.terms || 'Awaiting acceptance'}
-        </Type>
-        <Button
-          secondary
-          title="Open driver application"
-          onPress={() =>
-            url(
-              process.env.EXPO_PUBLIC_STANDARD_DEMO==='1'
-                ? 'http://' +
-                    emulatorHost(Platform.OS) +
-                    ':3000/driver-onboarding'
-                : 'https://anyryde.com/driver-onboarding',
-            )
-          }
-        />
-      </Card>
-      <Card>
-        <Type kind="heading">Vehicle and documents</Type>
-        <Type>
-          {[f.year, f.make, f.model, f.trim].filter(Boolean).join(' ') ||
-            'Vehicle details unavailable'}
-        </Type>
-        <Type>
-          {f.fuel || 'Fuel unspecified'} · {f.seats || 'Unknown'} declared
-          passenger seats
-        </Type>
-        <Type>Verified vehicle · {d.profile?.vehicleId || app?.verifiedVehicle || 'Not verified'}</Type>
-        <Type>
-          Plate ·{' '}
-          {d.profile?.publicLicensePlate || app?.declaredPlate || 'Unavailable'}
-        </Type>
-        <Type>Declared capabilities · {f.capabilities || 'None recorded'}</Type>
-        <Type kind="hint">
-          Insurance {f.insuranceExpiry || 'date unavailable'} · registration{' '}
-          {f.registration ? 'on file' : 'not recorded'}. Changes to vehicle
-          identity and documents require application review.
-        </Type>
-        {app?.vehiclePhotos?.map((uri, i) => (
-          <Image
-            key={i}
-            accessibilityLabel={'Vehicle photograph ' + (i + 1)}
-            source={{ uri }}
-            style={{ width: '100%', height: 150, borderRadius: 12 }}
-          />
-        ))}
-        {app?.documentTypes?.length > 0 && (
-          <Type kind="hint">
-            Existing documents: {app.documentTypes.join(', ')}
-          </Type>
-        )}
-        {app?.pendingVehicle && (
-          <Type kind="hint">
-            Vehicle change awaiting review · {app.pendingVehicle.make}{' '}
-            {app.pendingVehicle.model}
-          </Type>
-        )}
-        {['approved', 'active'].includes(app?.status) && (
-          <Button
-            secondary
-            title="Request vehicle change"
-            onPress={() =>
-              editVehicle({
-                ...Object.fromEntries(
-                  ['year', 'make', 'model', 'trim', 'fuel', 'seats'].map(
-                    (k) => [k, String(f[k] || '')],
-                  ),
-                ),
-                plate: d.profile?.publicLicensePlate || '',
-                ...app.pendingVehicle,
-              })
-            }
-          />
-        )}
-        {vehicle && (
-          <>
-            {Object.entries(vehicle).map(([k, v]) => (
-              <Field
-                key={k}
-                label={'Vehicle ' + k}
-                value={v}
-                onChange={(val) => editVehicle({ ...vehicle, [k]: val })}
+  if (!page)
+    return (
+      <>
+        <ScreenTitle>Account</ScreenTitle>
+        <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+          {d.s.auth.currentUser?.photoURL || app?.profilePhoto ? (
+            <Image
+              source={{
+                uri: d.s.auth.currentUser?.photoURL || app.profilePhoto,
+              }}
+              style={{ width: 48, height: 48, borderRadius: 24 }}
+            />
+          ) : (
+            <Ionicons name="person-circle-outline" size={48} color={c.accent} />
+          )}
+          <View style={{ flex: 1 }}>
+            <Type kind="heading">{f.name || 'Driver'}</Type>
+            <Type kind="hint">{d.s.auth.currentUser?.email}</Type>
+          </View>
+        </View>
+        {[menu.slice(0, 7), menu.slice(7, 12), menu.slice(12)].map((group) => (
+          <Card key={group[0][0]}>
+            {group.map(([label, icon]) => (
+              <Row
+                key={label}
+                label={label}
+                icon={icon}
+                onPress={() =>
+                  label === 'Sign out'
+                    ? logout().catch((e) => d.M(e.message))
+                    : choosePage(label)
+                }
               />
             ))}
-            <Button
-              title="Send vehicle for review"
-              onPress={async () => {
-                try {
-                  await d.s.vehicleChange(vehicle, app.vehicleRevision || 0);
-                  editVehicle(null);
-                  d.refresh();
-                  d.M('Vehicle change submitted for review.');
-                } catch (e) {
-                  d.M(e.message);
-                }
-              }}
-            />
-          </>
-        )}
-      </Card>
-      <Card>
-        <Type kind="heading">Expense preferences</Type>
-        <Type kind="hint">
-          Leave blank for the trusted vehicle profile or simulation fallback.
-          EPA reference: {d.profile?.epaEfficiency ?? 'unavailable'}.
-        </Type>
-        {[
-          ['Efficiency (miles per gallon or kWh)', eff, E],
-          ['Energy price (dollars per gallon or kWh)', price, P],
-          ['Wear allowance (cents per mile)', wear, W],
-        ].map(([label, v, fn]) => (
-          <Field
-            key={label}
-            label={label}
-            value={v}
-            onChange={fn}
-            keyboardType="decimal-pad"
-          />
+          </Card>
         ))}
-        <Button
-          title="Save expense preferences"
-          onPress={() => save().catch((e) => d.M(e.message))}
-        />
-      </Card>
-      <Card>
-        <Type kind="heading">Reliability</Type>
-        <Type>
-          {d.rides.filter((r) => r.status === 'completed').length} recorded
-          completed standard rides
-        </Type>
-        <Type>
-          Verified score ·{' '}
-          {d.reliability?.score ??
-            d.profile?.verifiedReliabilityScore ??
-            'Unavailable'}
-        </Type>
-        <Type kind="hint">
-          Stored on-time arrival measure:{' '}
-          {d.reliability?.ontime_arrival ?? 'unavailable'}. Awarded
-          cancellations (all participants):{' '}
-          {d.rides.filter((t) => t.status === 'cancelled').length}. Declines and
-          unawarded withdrawals carry no penalty.
-        </Type>
-        <Button
-          secondary
-          title="Request a review"
-          onPress={() =>
-            url('mailto:support@rydealong.com?subject=Driver%20review')
-          }
-        />
-      </Card>
-      <Card>
-        <Type kind="heading">Appearance</Type>
-        {['System', 'Light', 'Dark'].map((v) => (
-          <Button
-            key={v}
-            secondary
-            title={v + (v === appearance ? ' ✓' : '')}
-            onPress={() => setAppearance(v)}
-          />
-        ))}
-        <Button
-          secondary
-          title={
-            'In-app award notice · ' +
-            (d.settings.notices === false ? 'off' : 'on')
-          }
-          onPress={() =>
-            d
-              .save({ notices: d.settings.notices === false })
-              .catch((e) => d.M(e.message))
-          }
-        />
-      </Card>
-      {['terms', 'privacy'].map((v) => (
-        <Button
-          key={v}
-          secondary
-          title={v === 'terms' ? 'Driver terms' : 'Privacy policy'}
-          onPress={() => url('https://anyryde.com/' + v)}
-        />
-      ))}
-      <Button
-        secondary
-        title="Safety and support"
-        onPress={() => url('mailto:support@rydealong.com')}
-      />
-      <Button
-        secondary
-        title="Request account deletion"
-        onPress={() => D(!del)}
-      />
-      {del && (
-        <Button
-          title="Confirm request by email"
-          onPress={() =>
-            url(
-              'mailto:privacy@rydealong.com?subject=Driver%20account%20deletion',
-            )
-          }
-        />
-      )}
-      <Button
-        title="Sign out"
-        onPress={async () => {
-          if (d.s.local && d.profile?.online) {
-            await Promise.race([d.send('availability',Date.now().toString(),{online:false}).catch(()=>false),new Promise(resolve=>setTimeout(resolve,3000))]);
-          }
-          await signOut(d.s.auth);
+      </>
+    );
+  const portal = () =>
+    url(
+      process.env.EXPO_PUBLIC_STANDARD_DEMO === '1'
+        ? 'http://' + emulatorHost(Platform.OS) + ':3000/driver-onboarding'
+        : 'https://anyryde.com/driver-onboarding',
+    );
+  return (
+    <>
+      <Row
+        label="Account"
+        icon="arrow-back"
+        onPress={() => {
+          open('');
+          D(false);
+          editVehicle(null);
         }}
       />
+      <ScreenTitle>{page}</ScreenTitle>
+      {page === 'Personal information' && (
+        <Card>
+          <Row label="Name" value={f.name} />
+          <Row label="Email" value={d.s.auth.currentUser?.email} />
+          <Row label="Phone" value={f.phone || 'Unavailable'} />
+          <Row label="Open profile" onPress={portal} />
+        </Card>
+      )}
+      {page === 'Driver application' && (
+        <Card>
+          <Row
+            label="Application status"
+            value={app?.status || 'Unavailable'}
+          />
+          {!!app?.reason && <Type>{app.reason}</Type>}
+          {!!app?.outstanding?.length && (
+            <Type>{app.outstanding.join(', ')}</Type>
+          )}
+          <Row label="Open driver application" onPress={portal} />
+        </Card>
+      )}
+      {page === 'Driver agreement' && (
+        <Card>
+          <Type>
+            {app?.agreementRecorded || f.terms
+              ? 'Acceptance recorded' + (f.terms ? ' · ' + f.terms : '')
+              : ['approved', 'active'].includes(app?.status)
+                ? 'Approved application. Agreement acceptance date or version is unavailable in this record.'
+                : 'No acceptance recorded.'}
+          </Type>
+          <Row
+            label="View terms"
+            onPress={() => url('https://anyryde.com/terms')}
+          />
+        </Card>
+      )}
+      {page === 'Documents and credentials' && (
+        <Card>
+          {(app?.documentTypes || []).map((k) => {
+            const label = /license.*front/i.test(k)
+              ? 'Driver’s license — front'
+              : /license.*back/i.test(k)
+                ? 'Driver’s license — back'
+                : /insurance/i.test(k)
+                  ? 'Insurance'
+                  : /registration/i.test(k)
+                    ? 'Vehicle registration'
+                    : /photo/i.test(k)
+                      ? 'Profile photograph'
+                      : 'Supporting document';
+            return (
+              <Row
+                key={k}
+                label={label}
+                onPress={
+                  app.documentLinks?.[k]
+                    ? () => url(app.documentLinks[k])
+                    : undefined
+                }
+                value={
+                  app.verifiedDocuments?.includes(k) ? 'Verified' : 'On file'
+                }
+              />
+            );
+          })}
+          <Row label="License expires" value={date(f.licenseExpiry)} />
+          <Row label="Insurance expires" value={date(f.insuranceExpiry)} />
+          <Row
+            label="Registration expires"
+            value={date(f.registrationExpiry)}
+          />
+          <Row label="Manage application documents" onPress={portal} />
+        </Card>
+      )}
+      {page === 'My vehicles' && (
+        <Card>
+          <Type kind="heading">{title}</Type>
+          {app?.vehiclePhotos?.map((uri, i) => (
+            <Image
+              key={uri}
+              accessibilityLabel={'Registered vehicle photo ' + (i + 1)}
+              source={{ uri }}
+              style={{ width: '100%', height: 160, borderRadius: 12 }}
+            />
+          ))}
+          <Row
+            label="Fuel"
+            value={economics?.selection?.fuel || f.fuel || 'Unavailable'}
+          />
+          <Row
+            label="Passenger seats"
+            value={String(app?.passengerSeats || f.seats || 'Unavailable')}
+          />
+          <Row
+            label="Plate"
+            value={
+              d.profile?.publicLicensePlate ||
+              app?.declaredPlate ||
+              'Unavailable'
+            }
+          />
+          <Row
+            label="Dispatch vehicle"
+            value={
+              app?.verifiedVehicle ? 'Verified' : 'Verification unavailable'
+            }
+          />
+          <Row
+            label="Declared services"
+            value={f.capabilities || 'None recorded'}
+          />
+          <Row
+            label="Approved services"
+            value={
+              Array.isArray(app?.approvedCapabilities)
+                ? app.approvedCapabilities.join(', ')
+                : 'Unavailable'
+            }
+          />
+          <Row
+            label="EPA configuration"
+            value={
+              economics?.selection?.configuration ||
+              'Select in Operating expenses'
+            }
+          />
+          {app?.pendingVehicle && (
+            <Type kind="hint">
+              Vehicle change awaiting review · {app.pendingVehicle.make}{' '}
+              {app.pendingVehicle.model}
+            </Type>
+          )}
+          {['approved', 'active'].includes(app?.status) && (
+            <Button
+              secondary
+              title="Request vehicle change"
+              onPress={() =>
+                editVehicle({
+                  ...Object.fromEntries(
+                    ['year', 'make', 'model', 'trim', 'fuel', 'seats'].map(
+                      (k) => [k, String(f[k] || '')],
+                    ),
+                  ),
+                  plate: d.profile?.publicLicensePlate || '',
+                  ...app.pendingVehicle,
+                })
+              }
+            />
+          )}
+          {vehicle && (
+            <>
+              {Object.entries(vehicle).map(([k, v]) => (
+                <Field
+                  key={k}
+                  label={'Vehicle ' + k}
+                  value={v}
+                  onChange={(val) => editVehicle({ ...vehicle, [k]: val })}
+                />
+              ))}
+              <Button
+                title="Send vehicle for review"
+                onPress={async () => {
+                  try {
+                    await d.s.vehicleChange(vehicle, app.vehicleRevision || 0);
+                    editVehicle(null);
+                    d.refresh();
+                    d.M('Vehicle change submitted for review.');
+                  } catch (e) {
+                    d.M(e.message);
+                  }
+                }}
+              />
+            </>
+          )}
+        </Card>
+      )}
+      {page === 'Operating expenses' && (
+        <Card>
+          <Type kind="heading">{title}</Type>
+          {!economics && (
+            <Type>{d.economicsError || 'Loading vehicle and fuel data…'}</Type>
+          )}
+          {!!economics?.issue && <Type>{economics.issue}</Type>}
+          <Row
+            label="EPA configuration"
+            value={economics?.selection?.configuration || 'No confirmed match'}
+          />
+          {economics?.options?.length > 0 && (
+            <Row
+              label="Select vehicle configuration"
+              onPress={() => match(!matching)}
+            />
+          )}
+          {matching &&
+            economics?.options?.map((o) => (
+              <Row
+                key={o.id}
+                label={o.label}
+                onPress={async () => {
+                  try {
+                    const v = await d.s.economics(o.id);
+                    d.setEconomics(v);
+                    match(false);
+                  } catch (e) {
+                    d.M(e.message);
+                  }
+                }}
+              />
+            ))}
+          {economics && (
+            <>
+              <Row
+                label="Automatic efficiency"
+                value={
+                  economics.efficiency.toFixed(2) + ' mi/' + economics.unit
+                }
+              />
+              <Type kind="hint">{economics.efficiencySource}</Type>
+              <Row
+                label="Automatic price"
+                value={'$' + economics.price.toFixed(3) + '/' + economics.unit}
+              />
+              <Type kind="hint">
+                {economics.priceSource}{' '}
+                {economics.observed
+                  ? new Date(economics.observed).toISOString().slice(0, 10)
+                  : ''}
+              </Type>
+              <Row
+                label="Effective efficiency"
+                value={
+                  String(d.settings.efficiency || economics.efficiency) +
+                  ' mi/' +
+                  economics.unit
+                }
+              />
+              <Row
+                label="Effective price"
+                value={
+                  '$' +
+                  (d.settings.price || economics.price) +
+                  '/' +
+                  economics.unit
+                }
+              />
+              <Row
+                label="Operating cost per mile"
+                value={
+                  '$' +
+                  (
+                    Number(d.settings.price || economics.price) /
+                      Number(d.settings.efficiency || economics.efficiency) +
+                    Number(d.settings.wearCentsPerMile || economics.wear) / 100
+                  ).toFixed(3)
+                }
+              />
+              <Type kind="hint">
+                Wear allowance · {d.settings.wearCentsPerMile || economics.wear}{' '}
+                cents/mile
+              </Type>
+            </>
+          )}
+          <Field
+            label={
+              'Efficiency override (mi/' +
+              (economics?.unit || 'energy unit') +
+              ')'
+            }
+            value={eff}
+            onChange={E}
+            keyboardType="decimal-pad"
+          />
+          <Field
+            label={
+              'Price override ($/' + (economics?.unit || 'energy unit') + ')'
+            }
+            value={price}
+            onChange={P}
+            keyboardType="decimal-pad"
+          />
+          <Field
+            label="Wear override (cents/mile)"
+            value={wear}
+            onChange={W}
+            keyboardType="decimal-pad"
+          />
+          <Button title="Save overrides" onPress={save} />
+          <Row
+            label="Return to automatic"
+            onPress={async () => {
+              await d.save({ efficiency: '', price: '', wearCentsPerMile: '' });
+              E('');
+              P('');
+              W('');
+            }}
+          />
+        </Card>
+      )}
+      {page === 'Reliability' && (
+        <Card>
+          <Row
+            label="Verified score"
+            value={String(
+              d.reliability?.score ??
+                d.profile?.verifiedReliabilityScore ??
+                'Unavailable',
+            )}
+          />
+          <Row
+            label="Completed rides"
+            value={String(
+              d.rides.filter((t) => t.status === 'completed').length,
+            )}
+          />
+          {['driver', 'rider'].map((role) => (
+            <Row
+              key={role}
+              label={
+                role === 'driver'
+                  ? 'Driver cancellations'
+                  : 'Rider cancellations'
+              }
+              value={String(
+                d.rides.filter(
+                  (t) =>
+                    t.status === 'cancelled' && t.cancellationRole === role,
+                ).length,
+              )}
+            />
+          ))}
+          <Row
+            label="Unattributed cancellations"
+            value={String(
+              d.rides.filter(
+                (t) => t.status === 'cancelled' && !t.cancellationRole,
+              ).length,
+            )}
+          />
+          <Type kind="hint">
+            Declines and unawarded withdrawals carry no penalty.
+          </Type>
+          <Row
+            label="Request review"
+            onPress={() =>
+              url('mailto:support@rydealong.com?subject=Driver%20review')
+            }
+          />
+        </Card>
+      )}
+      {page === 'Trip history' && (
+        <>
+          {d.personalHistory.error && <Type>{d.personalHistory.error}</Type>}
+          {[...d.personalHistory.rows, ...d.rides].map((t, i) => (
+            <Card key={i}>
+              <Type>
+                {readable(t.pickup)} → {readable(t.dropoff)}
+              </Type>
+              <Type kind="hint">
+                {t.historical ? 'Historical' : 'Simulated'} · {t.status}
+              </Type>
+            </Card>
+          ))}
+          {!d.personalHistory.rows.length && !d.rides.length && (
+            <Type>
+              {d.personalHistory.loading
+                ? 'Loading history…'
+                : 'No trips recorded.'}
+            </Type>
+          )}
+        </>
+      )}
+      {page === 'Appearance' && (
+        <Segments
+          items={['System', 'Light', 'Dark']}
+          value={appearance}
+          onChange={setAppearance}
+        />
+      )}
+      {page === 'Notifications' && (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <Type>In-app award notices</Type>
+          <Switch
+            value={d.settings.notices !== false}
+            onValueChange={(notices) => d.save({ notices })}
+          />
+        </View>
+      )}
+      {page === 'Safety and support' && (
+        <Row
+          label="Contact support"
+          onPress={() => url('mailto:support@rydealong.com')}
+        />
+      )}
+      {page === 'Privacy policy' && (
+        <Row
+          label="Open privacy policy"
+          onPress={() => url('https://anyryde.com/privacy')}
+        />
+      )}
+      {page === 'Manage account' && (
+        <>
+          <Row label="Request account deletion" onPress={() => D(!del)} />
+          {del && (
+            <Button
+              title="Confirm request by email"
+              onPress={() =>
+                url('mailto:privacy@rydealong.com?subject=Account%20deletion')
+              }
+            />
+          )}
+        </>
+      )}
     </>
   );
 }
