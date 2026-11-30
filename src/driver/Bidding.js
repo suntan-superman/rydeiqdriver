@@ -6,7 +6,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Row, Segments, readable, ScreenTitle } from './Controls';
 import { Button, Card, Field, Type, prices, useColors } from './design';
 import { key } from './session';
@@ -100,6 +100,10 @@ export function RequestCard({ offer: o, data: d, now }) {
       E('Enter a fare from $1.00 to $1,000.00 with up to two decimal places.');
       return;
     }
+    const giveUp = setTimeout(
+      () => alive && E('Estimate timed out. Reopen the request to retry.'),
+      25000,
+    );
     const timer = setTimeout(
       () =>
         d.s.local
@@ -112,12 +116,14 @@ export function RequestCard({ offer: o, data: d, now }) {
             ...(approach ? { approach } : {}),
           })
           .then((v) => alive && Q({ ...v, token }))
-          .catch((e) => alive && E(e.message)),
+          .catch((e) => alive && E(e.message))
+          .finally(() => clearTimeout(giveUp)),
       250,
     );
     return () => {
       alive = false;
       clearTimeout(timer);
+      clearTimeout(giveUp);
     };
   }, [
     token,
@@ -181,9 +187,11 @@ export function RequestCard({ offer: o, data: d, now }) {
           ? (q.energyCents==null ? 'Partial estimate' : prices(q.energyCents + q.wearCents))
           : o.costEstimate
             ? (o.costEstimate.energyCents==null ? 'Partial estimate' : prices(o.costEstimate.energyCents + o.costEstimate.wearCents))
-            : needsApproach
-              ? 'Requires pickup estimate'
-              : 'Calculating…'}
+            : error
+              ? 'Estimate unavailable · tap Review and bid'
+              : needsApproach
+                ? 'Requires pickup estimate'
+                : 'Calculating…'}
       </Type>
       <Row
         label={
@@ -198,159 +206,161 @@ export function RequestCard({ offer: o, data: d, now }) {
         animationType="slide"
         onRequestClose={() => show(false)}
       >
-        <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
-          <KeyboardAvoidingView
-            style={{ flex: 1, paddingHorizontal: 16 }}
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          >
-            <Row
-              label="Back to requests"
-              icon="arrow-back"
-              onPress={() => show(false)}
-            />
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ gap: 8, paddingBottom: 16 }}
+        <SafeAreaProvider>
+          <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
+            <KeyboardAvoidingView
+              style={{ flex: 1, paddingHorizontal: 16 }}
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             >
-              <Type kind="heading">{pickup}</Type>
-              <Type>{destination}</Type>
-              <Type kind="hint">
-                {route} · {o.passengerMiles} mi · {o.tripMinutes} min passenger trip
-              </Type>
-              {!hasRoute && routing === 'loading' && (
-                <Type>Calculating pickup route…</Type>
-              )}
-              {routing === 'fallback' && (
-                <Type kind="hint">
-                  Automatic routing unavailable. Enter a pickup estimate or bid with partial costs.
-                </Type>
-              )}
-              {needsApproach && (!functions || routing === 'fallback') && (
-                <>
-                  <Field
-                    label="Estimated miles to pickup"
-                    value={miles}
-                    onChange={setMiles}
-                    keyboardType="decimal-pad"
-                  />
-                  <Field
-                    label="Estimated minutes to pickup"
-                    value={minutes}
-                    onChange={setMinutes}
-                    keyboardType="number-pad"
-                  />
-                </>
-              )}
-              <View
-                style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}
+              <Row
+                label="Back to requests"
+                icon="arrow-back"
+                onPress={() => show(false)}
+              />
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{ gap: 8, paddingBottom: 16 }}
               >
-                <Button
-                  secondary
-                  title="−"
-                  disabled={!cents || cents < 200}
-                  onPress={() => F(((cents - 100) / 100).toFixed(2))}
-                />
-                <View style={{ flex: 1 }}>
-                  <Field
-                    label="Your fare ($)"
-                    value={fare}
-                    onChange={F}
-                    keyboardType="decimal-pad"
+                <Type kind="heading">{pickup}</Type>
+                <Type>{destination}</Type>
+                <Type kind="hint">
+                  {route} · {o.passengerMiles} mi · {o.tripMinutes} min passenger trip
+                </Type>
+                {!hasRoute && routing === 'loading' && (
+                  <Type>Calculating pickup route…</Type>
+                )}
+                {routing === 'fallback' && (
+                  <Type kind="hint">
+                    Automatic routing unavailable. Enter a pickup estimate or bid with partial costs.
+                  </Type>
+                )}
+                {needsApproach && (!functions || routing === 'fallback') && (
+                  <>
+                    <Field
+                      label="Estimated miles to pickup"
+                      value={miles}
+                      onChange={setMiles}
+                      keyboardType="decimal-pad"
+                    />
+                    <Field
+                      label="Estimated minutes to pickup"
+                      value={minutes}
+                      onChange={setMinutes}
+                      keyboardType="number-pad"
+                    />
+                  </>
+                )}
+                <View
+                  style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}
+                >
+                  <Button
+                    secondary
+                    title="−"
+                    disabled={!cents || cents < 200}
+                    onPress={() => F(((cents - 100) / 100).toFixed(2))}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Field
+                      label="Your fare ($)"
+                      value={fare}
+                      onChange={F}
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                  <Button
+                    secondary
+                    title="+"
+                    disabled={!cents || cents > 99900}
+                    onPress={() => F(((cents + 100) / 100).toFixed(2))}
                   />
                 </View>
-                <Button
-                  secondary
-                  title="+"
-                  disabled={!cents || cents > 99900}
-                  onPress={() => F(((cents + 100) / 100).toFixed(2))}
-                />
-              </View>
-              {!!error && <Type kind="error">{error}</Type>}
-              {q && (
-                <>
+                {!!error && <Type kind="error">{error}</Type>}
+                {q && (
+                  <>
+                    <Row
+                      label="Estimated driving"
+                      value={q.miles==null ? 'Approach unknown' : q.miles.toFixed(2) + ' mi · ' + q.minutes + ' min'}
+                    />
+                    <Row label="AnyRyde fee" value={prices(q.deductionCents)} />
+                    {q.fee && <Type kind="hint">{q.fee.tier} · {q.fee.bps / 100}% nominal · {q.fee.effectiveBps / 100}% effective{q.fee.floorApplied ? ' · minimum fee applied' : ''}</Type>}
+                    {q.estimatedNetCents < 0 && <Type kind="error">Estimated expenses exceed your payout.</Type>}
+                    <Row label="Driver payout" value={prices(q.payoutCents)} />
+                    <Row
+                      label="Vehicle expenses"
+                      value={(q.energyCents==null ? 'Partial estimate' : prices(q.energyCents + q.wearCents))}
+                    />
+                    <Row
+                      label="Estimated net before taxes"
+                      value={prices(q.estimatedNetCents)}
+                    />
+                    <Row
+                      label="Net / estimated driving hour"
+                      value={prices(q.estimatedHourlyCents)}
+                    />
+                    <Row
+                      label="Expense details and sources"
+                      onPress={() => expand(!details)}
+                    />
+                    {details && (
+                      <>
+                        <Row label="Energy" value={prices(q.energyCents)} />
+                        <Row label="Wear" value={prices(q.wearCents)} />
+                        <Type kind="hint">
+                          {q.efficiency?.toFixed(2) ?? 'Unavailable'} mi/{q.unit} ·{' '}
+                          {q.efficiencySource}.{' '}
+                          {q.price==null?'Unavailable':prices(Math.round(q.price * 100))}/{q.unit} ·{' '}
+                          {q.fuelGrade} · {q.priceSource}{' '}
+                          {q.priceAsOfMs
+                            ? new Date(q.priceAsOfMs).toISOString().slice(0, 10)
+                            : ''}
+                          .
+                        </Type>
+                        <Type kind="hint">
+                          {q.approachSource}. Hourly estimate excludes idle time. Excludes {q.excludes.toLowerCase()}.
+                        </Type>
+                      </>
+                    )}
+                  </>
+                )}
+                {o.submittedCents != null && (
                   <Row
-                    label="Estimated driving"
-                    value={q.miles==null ? 'Approach unknown' : q.miles.toFixed(2) + ' mi · ' + q.minutes + ' min'}
+                    label="Withdraw bid"
+                    onPress={async () => {
+                      if (
+                        !d.busy &&
+                        (await d.send('withdraw', o.id, {
+                          expectedRevision: o.revision || 0,
+                        }))
+                      )
+                        show(false);
+                    }}
                   />
-                  <Row label="AnyRyde fee" value={prices(q.deductionCents)} />
-                  {q.fee && <Type kind="hint">{q.fee.tier} · {q.fee.bps / 100}% nominal · {q.fee.effectiveBps / 100}% effective{q.fee.floorApplied ? ' · minimum fee applied' : ''}</Type>}
-                  {q.estimatedNetCents < 0 && <Type kind="error">Estimated expenses exceed your payout.</Type>}
-                  <Row label="Driver payout" value={prices(q.payoutCents)} />
-                  <Row
-                    label="Vehicle expenses"
-                    value={(q.energyCents==null ? 'Partial estimate' : prices(q.energyCents + q.wearCents))}
-                  />
-                  <Row
-                    label="Estimated net before taxes"
-                    value={prices(q.estimatedNetCents)}
-                  />
-                  <Row
-                    label="Net / estimated driving hour"
-                    value={prices(q.estimatedHourlyCents)}
-                  />
-                  <Row
-                    label="Expense details and sources"
-                    onPress={() => expand(!details)}
-                  />
-                  {details && (
-                    <>
-                      <Row label="Energy" value={prices(q.energyCents)} />
-                      <Row label="Wear" value={prices(q.wearCents)} />
-                      <Type kind="hint">
-                        {q.efficiency?.toFixed(2) ?? 'Unavailable'} mi/{q.unit} ·{' '}
-                        {q.efficiencySource}.{' '}
-                        {q.price==null?'Unavailable':prices(Math.round(q.price * 100))}/{q.unit} ·{' '}
-                        {q.fuelGrade} · {q.priceSource}{' '}
-                        {q.priceAsOfMs
-                          ? new Date(q.priceAsOfMs).toISOString().slice(0, 10)
-                          : ''}
-                        .
-                      </Type>
-                      <Type kind="hint">
-                        {q.approachSource}. Hourly estimate excludes idle time. Excludes {q.excludes.toLowerCase()}.
-                      </Type>
-                    </>
-                  )}
-                </>
-              )}
-              {o.submittedCents != null && (
+                )}
                 <Row
-                  label="Withdraw bid"
+                  label="Decline request"
                   onPress={async () => {
                     if (
                       !d.busy &&
-                      (await d.send('withdraw', o.id, {
+                      (await d.send('decline', o.id, {
                         expectedRevision: o.revision || 0,
                       }))
                     )
                       show(false);
                   }}
                 />
-              )}
-              <Row
-                label="Decline request"
-                onPress={async () => {
-                  if (
-                    !d.busy &&
-                    (await d.send('decline', o.id, {
-                      expectedRevision: o.revision || 0,
-                    }))
-                  )
-                    show(false);
-                }}
+                {!!d.message && <Type kind="hint">{d.message}</Type>}
+              </ScrollView>
+              <Button
+                disabled={!q || expired || d.busy}
+                title={
+                  (o.submittedCents != null ? 'Revise bid' : 'Submit bid') +
+                  (q ? ' · ' + prices(cents) : '')
+                }
+                onPress={submit}
               />
-              {!!d.message && <Type kind="hint">{d.message}</Type>}
-            </ScrollView>
-            <Button
-              disabled={!q || expired || d.busy}
-              title={
-                (o.submittedCents != null ? 'Revise bid' : 'Submit bid') +
-                (q ? ' · ' + prices(cents) : '')
-              }
-              onPress={submit}
-            />
-          </KeyboardAvoidingView>
-        </SafeAreaView>
+            </KeyboardAvoidingView>
+          </SafeAreaView>
+        </SafeAreaProvider>
       </Modal>
     </Card>
   );
