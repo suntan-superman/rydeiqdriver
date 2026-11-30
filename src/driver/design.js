@@ -127,7 +127,7 @@ export function Field({ label, value, onChange, ...props }) {
     </View>
   );
 }
-export const prices = (cents) => '$' + (cents / 100).toFixed(2);
+export const prices = (cents) => Number.isFinite(cents) ? '$' + (cents / 100).toFixed(2) : 'Unavailable';
 export const methodNames = {
   'sim-default': 'Simulated method A',
   'sim-alternate': 'Simulated method B',

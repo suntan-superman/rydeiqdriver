@@ -26,7 +26,7 @@ export function service() {
     auth,local,
     feeProgress: () => account({op:"driverFeeProgress"}),
     vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
-    economics: epaId => account({op:'economics',...(epaId?{epaId}:{})}),
+    economics: epaId => account({op:'economics',economicsVersion:2,...(epaId?{epaId}:{})}),
     application: () => account({op:'load'}),
     personal: section => account({op:'personalRecords',section}),
   };

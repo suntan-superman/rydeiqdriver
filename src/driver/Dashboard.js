@@ -59,7 +59,7 @@ export function Totals({ d, period = 'Today', details = false }) {
       (e) => e.settledAt?.toMillis() >= since.getTime(),
     ),
     sum = (k) => rows.reduce((a, x) => a + x[k], 0),
-    full = rows.length > 0 && rows.every((e) => e.estimate),
+    full = rows.length > 0 && rows.every((e) => Number.isFinite(e.estimate?.energyCents) && Number.isFinite(e.estimate?.wearCents)),
     gross = rows.reduce(
       (a, e) => a + (e.grossCents ?? e.amountCents + e.deductionCents),
       0,
@@ -110,7 +110,7 @@ export function Totals({ d, period = 'Today', details = false }) {
     ['Completed rides', rows.length],
     [
       'Driving mileage',
-      full
+      rows.length && rows.every(e=>Number.isFinite(e.estimate?.miles))
         ? rows.reduce((v, e) => v + e.estimate.miles, 0).toFixed(1) + ' mi'
         : rows.length
           ? 'Unavailable'
@@ -159,7 +159,7 @@ export function Totals({ d, period = 'Today', details = false }) {
           ],
           [
             'Vehicle wear',
-            full
+            rows.length && rows.every(e=>Number.isFinite(e.estimate?.wearCents))
               ? rows.reduce((v, e) => v + e.estimate.wearCents, 0)
               : rows.length
                 ? null

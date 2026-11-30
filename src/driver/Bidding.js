@@ -49,7 +49,7 @@ export function RequestCard({ offer: o, data: d, now }) {
     };
   }, [open, hasRoute, functions, o.id]);
   const needsApproach =
-    !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes);
+    o.approachSource === 'Driver profile fallback' || !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes);
   const approach = useMemo(
     () =>
       needsApproach && miles.trim() && minutes.trim()
@@ -89,7 +89,7 @@ export function RequestCard({ offer: o, data: d, now }) {
       return;
     if (
       needsApproach &&
-      (!approach ||
+      approach && (
         !Number.isFinite(approach.miles) ||
         !Number.isFinite(approach.minutes))
     ) {
@@ -104,7 +104,7 @@ export function RequestCard({ offer: o, data: d, now }) {
       () =>
         d.s.local
           .send({
-            operation: 'quote',
+            operation: 'quote', economicsVersion:2,
             rideId: o.id,
             key: key(),
             cents,
@@ -154,7 +154,7 @@ export function RequestCard({ offer: o, data: d, now }) {
       (await d.send('bid', o.id, {
         cents,
         expectedRevision: o.revision || 0,
-        confirmEstimate: result.estimateId,
+        confirmEstimate: result.estimateId, economicsVersion:2,
         overrides,
         ...(approach ? { approach } : {}),
       }))
@@ -178,9 +178,9 @@ export function RequestCard({ offer: o, data: d, now }) {
       <Type kind="hint">
         Operating cost ·{' '}
         {q
-          ? prices(q.energyCents + q.wearCents)
+          ? (q.energyCents==null ? 'Partial estimate' : prices(q.energyCents + q.wearCents))
           : o.costEstimate
-            ? prices(o.costEstimate.energyCents + o.costEstimate.wearCents)
+            ? (o.costEstimate.energyCents==null ? 'Partial estimate' : prices(o.costEstimate.energyCents + o.costEstimate.wearCents))
             : needsApproach
               ? 'Requires pickup estimate'
               : 'Calculating…'}
@@ -215,14 +215,14 @@ export function RequestCard({ offer: o, data: d, now }) {
               <Type kind="heading">{pickup}</Type>
               <Type>{destination}</Type>
               <Type kind="hint">
-                {route} · {o.passengerMiles} mi passenger trip
+                {route} · {o.passengerMiles} mi · {o.tripMinutes} min passenger trip
               </Type>
               {!hasRoute && routing === 'loading' && (
                 <Type>Calculating pickup route…</Type>
               )}
               {routing === 'fallback' && (
                 <Type kind="hint">
-                  Automatic routing unavailable. Using a fallback estimate.
+                  Automatic routing unavailable. Enter a pickup estimate or bid with partial costs.
                 </Type>
               )}
               {needsApproach && (!functions || routing === 'fallback') && (
@@ -270,7 +270,7 @@ export function RequestCard({ offer: o, data: d, now }) {
                 <>
                   <Row
                     label="Estimated driving"
-                    value={q.miles.toFixed(2) + ' mi · ' + q.minutes + ' min'}
+                    value={q.miles==null ? 'Approach unknown' : q.miles.toFixed(2) + ' mi · ' + q.minutes + ' min'}
                   />
                   <Row label="AnyRyde fee" value={prices(q.deductionCents)} />
                   {q.fee && <Type kind="hint">{q.fee.tier} · {q.fee.bps / 100}% nominal · {q.fee.effectiveBps / 100}% effective{q.fee.floorApplied ? ' · minimum fee applied' : ''}</Type>}
@@ -278,7 +278,7 @@ export function RequestCard({ offer: o, data: d, now }) {
                   <Row label="Driver payout" value={prices(q.payoutCents)} />
                   <Row
                     label="Vehicle expenses"
-                    value={prices(q.energyCents + q.wearCents)}
+                    value={(q.energyCents==null ? 'Partial estimate' : prices(q.energyCents + q.wearCents))}
                   />
                   <Row
                     label="Estimated net before taxes"
@@ -297,17 +297,17 @@ export function RequestCard({ offer: o, data: d, now }) {
                       <Row label="Energy" value={prices(q.energyCents)} />
                       <Row label="Wear" value={prices(q.wearCents)} />
                       <Type kind="hint">
-                        {q.efficiency.toFixed(2)} mi/{q.unit} ·{' '}
+                        {q.efficiency?.toFixed(2) ?? 'Unavailable'} mi/{q.unit} ·{' '}
                         {q.efficiencySource}.{' '}
-                        {prices(Math.round(q.price * 100))}/{q.unit} ·{' '}
-                        {q.priceSource}{' '}
+                        {q.price==null?'Unavailable':prices(Math.round(q.price * 100))}/{q.unit} ·{' '}
+                        {q.fuelGrade} · {q.priceSource}{' '}
                         {q.priceAsOfMs
                           ? new Date(q.priceAsOfMs).toISOString().slice(0, 10)
                           : ''}
                         .
                       </Type>
                       <Type kind="hint">
-                        {q.approachSource}. Excludes {q.excludes.toLowerCase()}.
+                        {q.approachSource}. Hourly estimate excludes idle time. Excludes {q.excludes.toLowerCase()}.
                       </Type>
                     </>
                   )}

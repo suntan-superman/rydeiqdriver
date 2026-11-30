@@ -350,13 +350,13 @@ export function Account({ data: d, appearance, setAppearance }) {
               <Row
                 label="Automatic efficiency"
                 value={
-                  economics.efficiency.toFixed(2) + ' mi/' + economics.unit
+                  economics.efficiency==null?'Unavailable':economics.efficiency.toFixed(2) + ' mi/' + economics.unit
                 }
               />
-              <Type kind="hint">{economics.efficiencySource}</Type>
+              <Type kind="hint">{economics.efficiencySource} · {economics.selection?.fuel || 'Fuel type unconfirmed'}</Type>
               <Row
                 label="Automatic price"
-                value={'$' + economics.price.toFixed(3) + '/' + economics.unit}
+                value={economics.price==null?'Unavailable':'$' + economics.price.toFixed(3) + '/' + economics.unit}
               />
               <Type kind="hint">
                 {economics.priceSource}{' '}
@@ -367,7 +367,7 @@ export function Account({ data: d, appearance, setAppearance }) {
               <Row
                 label="Effective efficiency"
                 value={
-                  String(d.settings.efficiency || economics.efficiency) +
+                  String(d.settings.efficiency || economics.efficiency || 'Unavailable') +
                   ' mi/' +
                   economics.unit
                 }
@@ -375,7 +375,7 @@ export function Account({ data: d, appearance, setAppearance }) {
               <Row
                 label="Effective price"
                 value={
-                  '$' +
+                  (d.settings.price || economics.price)==null ? 'Unavailable' : '$' +
                   (d.settings.price || economics.price) +
                   '/' +
                   economics.unit
@@ -384,7 +384,7 @@ export function Account({ data: d, appearance, setAppearance }) {
               <Row
                 label="Operating cost per mile"
                 value={
-                  '$' +
+                  !(d.settings.efficiency || economics.efficiency) || (d.settings.price || economics.price)==null || economics.selection?.plugInHybrid ? 'Unavailable' : '$' +
                   (
                     Number(d.settings.price || economics.price) /
                       Number(d.settings.efficiency || economics.efficiency) +
