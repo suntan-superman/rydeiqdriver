@@ -11,8 +11,9 @@ export function Account({ data: d, appearance, setAppearance }) {
     [eff, E] = useState(String(d.settings.efficiency ?? '')),
     [price, P] = useState(String(d.settings.price ?? '')),
     [wear, W] = useState(String(d.settings.wearCentsPerMile ?? '')),
-    [del, D] = useState(false),
-    [vehicle, editVehicle] = useState(null);
+    [del, D] = useState(false);
+  const [displayName,setDisplayName]=useState('');
+  React.useEffect(()=>{setDisplayName(app?.displayName||f.name||'');},[app?.displayName,f.name]);
   const [page, open] = useState(''),
     [matching, match] = useState(false);
   const c = useColors(),
@@ -77,8 +78,7 @@ export function Account({ data: d, appearance, setAppearance }) {
         );
         return;
       }
-    await d.save(values);
-    d.M('Expense preferences saved on this device.');
+    try { await d.save(values); d.M('Expense preferences saved.'); } catch (e) { d.M(e.message); }
   }
   if (!page)
     return (
@@ -96,7 +96,7 @@ export function Account({ data: d, appearance, setAppearance }) {
             <Ionicons name="person-circle-outline" size={48} color={c.accent} />
           )}
           <View style={{ flex: 1 }}>
-            <Type kind="heading">{f.name || 'Driver'}</Type>
+            <Type kind="heading">{app?.displayName || f.name || 'Driver'}</Type>
             <Type kind="hint">{d.s.auth.currentUser?.email}</Type>
           </View>
         </View>
@@ -121,8 +121,8 @@ export function Account({ data: d, appearance, setAppearance }) {
   const portal = () =>
     url(
       process.env.EXPO_PUBLIC_STANDARD_DEMO === '1'
-        ? 'http://' + emulatorHost(Platform.OS) + ':3000/driver-onboarding'
-        : 'https://anyryde.com/driver-onboarding',
+        ? 'http://' + emulatorHost(Platform.OS) + ':3000/account'
+        : 'https://anyryde.com/account',
     );
   return (
     <>
@@ -132,13 +132,14 @@ export function Account({ data: d, appearance, setAppearance }) {
         onPress={() => {
           open('');
           D(false);
-          editVehicle(null);
         }}
       />
       <ScreenTitle>{page}</ScreenTitle>
       {page === 'Personal information' && (
         <Card>
-          <Row label="Name" value={f.name} />
+          <Row label="Registered name" value={f.name} />
+          <Field label="Display name" value={displayName} onChange={setDisplayName} />
+          <Button title="Save display name" onPress={async()=>{try{await d.s.updateDisplayName(displayName);d.refresh();d.M('Display name saved.');}catch(e){d.M(e.message);}}} />
           <Row label="Email" value={d.s.auth.currentUser?.email} />
           <Row label="Phone" value={f.phone || 'Unavailable'} />
           <Row label="Open profile" onPress={portal} />
@@ -174,6 +175,7 @@ export function Account({ data: d, appearance, setAppearance }) {
       )}
       {page === 'Documents and credentials' && (
         <Card>
+          <Button secondary title="View reviews and renew documents online" onPress={() => Linking.openURL('https://anyryde.com/account?section=Documents').catch(e => d.M(e.message))} />
           {(app?.documentTypes || []).map((k) => {
             const label = /license.*front/i.test(k)
               ? 'Driver’s license — front'
@@ -207,7 +209,7 @@ export function Account({ data: d, appearance, setAppearance }) {
             label="Registration expires"
             value={date(f.registrationExpiry)}
           />
-          <Row label="Manage application documents" onPress={portal} />
+          {(app?.accountReviews||[]).filter(item=>item.type!=='vehicle').slice(0,5).map((item,index)=><Type key={index}>{item.type} · {item.status}{item.reason?' · '+item.reason:''}</Type>)}
         </Card>
       )}
       {page === 'My vehicles' && (
@@ -255,61 +257,9 @@ export function Account({ data: d, appearance, setAppearance }) {
                 : 'Unavailable'
             }
           />
-          <Row
-            label="EPA configuration"
-            value={
-              economics?.selection?.configuration ||
-              'Select in Operating expenses'
-            }
-          />
-          {app?.pendingVehicle && (
-            <Type kind="hint">
-              Vehicle change awaiting review · {app.pendingVehicle.make}{' '}
-              {app.pendingVehicle.model}
-            </Type>
-          )}
-          {['approved', 'active'].includes(app?.status) && (
-            <Button
-              secondary
-              title="Request vehicle change"
-              onPress={() =>
-                editVehicle({
-                  ...Object.fromEntries(
-                    ['year', 'make', 'model', 'trim', 'fuel', 'seats'].map(
-                      (k) => [k, String(f[k] || '')],
-                    ),
-                  ),
-                  plate: d.profile?.publicLicensePlate || '',
-                  ...app.pendingVehicle,
-                })
-              }
-            />
-          )}
-          {vehicle && (
-            <>
-              {Object.entries(vehicle).map(([k, v]) => (
-                <Field
-                  key={k}
-                  label={'Vehicle ' + k}
-                  value={v}
-                  onChange={(val) => editVehicle({ ...vehicle, [k]: val })}
-                />
-              ))}
-              <Button
-                title="Send vehicle for review"
-                onPress={async () => {
-                  try {
-                    await d.s.vehicleChange(vehicle, app.vehicleRevision || 0);
-                    editVehicle(null);
-                    d.refresh();
-                    d.M('Vehicle change submitted for review.');
-                  } catch (e) {
-                    d.M(e.message);
-                  }
-                }}
-              />
-            </>
-          )}
+          <Type kind="hint">EPA configuration</Type>
+          <Type>{economics?.selection?.configuration || 'Select in Operating expenses'}</Type>
+          <Button secondary title="Manage my vehicles online" onPress={() => Linking.openURL('https://anyryde.com/account?section=My%20vehicles').catch(e => d.M(e.message))} />
         </Card>
       )}
       {page === 'Operating expenses' && (
@@ -426,7 +376,7 @@ export function Account({ data: d, appearance, setAppearance }) {
           <Row
             label="Return to automatic"
             onPress={async () => {
-              await d.save({ efficiency: '', price: '', wearCentsPerMile: '' });
+              try { await d.save({ efficiency: '', price: '', wearCentsPerMile: '' }); } catch (e) { d.M(e.message); return; }
               E('');
               P('');
               W('');

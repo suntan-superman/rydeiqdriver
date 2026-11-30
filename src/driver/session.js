@@ -28,6 +28,8 @@ export function service() {
     vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
     economics: epaId => account({op:'economics',economicsVersion:2,...(epaId?{epaId}:{})}),
     application: () => account({op:'load'}),
+    updateDisplayName: displayName => account({op:'accountPersonal',displayName}),
+    preferences: fields => account({op:'accountPreferences', fields}),
     personal: section => account({op:'personalRecords',section}),
   };
   return singleton;
@@ -132,6 +134,11 @@ export function useDriver(s, uid) {
       );
   }, [uid, local, profile?.online, profile?.eligible, generation]);
   async function save(values) {
+    const fields = Object.fromEntries(Object.entries(values).filter(([k]) => ['efficiency','price','wearCentsPerMile'].includes(k)));
+    if (Object.keys(fields).length) {
+      await s.preferences(fields);
+      A(previous => ({...previous,savedSettings:{...previous?.savedSettings,...fields}}));
+    }
     const next = { ...settings, ...values };
     await AsyncStorage.setItem(appKey, JSON.stringify(next));
     S(next);
@@ -197,7 +204,7 @@ export function useDriver(s, uid) {
     history,
     earnings,
     active,
-    settings: {...application?.savedSettings,...settings},
+    settings: {...settings,...application?.savedSettings},
     loaded: settings !== null,
     message,
     M,
