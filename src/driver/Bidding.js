@@ -184,7 +184,7 @@ export function RequestCard({ offer: o, data: d, now }) {
       <Type kind="hint">
         Operating cost ·{' '}
         {q
-          ? (q.energyCents==null ? 'Partial estimate' : prices(q.energyCents + q.wearCents))
+          ? (q.energyCents==null ? (q.efficiency==null ? 'Select your vehicle in Account for fuel cost' : 'Partial estimate') : prices(q.energyCents + q.wearCents))
           : o.costEstimate
             ? (o.costEstimate.energyCents==null ? 'Partial estimate' : prices(o.costEstimate.energyCents + o.costEstimate.wearCents))
             : error
@@ -287,7 +287,7 @@ export function RequestCard({ offer: o, data: d, now }) {
                     <Row label="Driver payout" value={prices(q.payoutCents)} />
                     <Row
                       label="Vehicle expenses"
-                      value={(q.energyCents==null ? 'Partial estimate' : prices(q.energyCents + q.wearCents))}
+                      value={(q.energyCents==null ? (q.efficiency==null ? 'Select vehicle in Account' : 'Partial estimate') : prices(q.energyCents + q.wearCents))}
                     />
                     <Row
                       label="Estimated net before taxes"

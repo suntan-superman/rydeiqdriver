@@ -304,6 +304,8 @@ export function Account({ data: d, appearance, setAppearance }) {
                 }
               />
               <Type kind="hint">{economics.efficiencySource} · {economics.selection?.fuel || 'Fuel type unconfirmed'}</Type>
+              {!!economics.warning && <Type kind="hint">{economics.warning}</Type>}
+              <Button secondary title="Change vehicle MPG on web" onPress={() => Linking.openURL('https://anyryde.com/account?section=Operating%20expenses').catch(e => d.M(e.message))} />
               <Row
                 label="Automatic price"
                 value={economics.price==null?'Unavailable':'$' + economics.price.toFixed(3) + '/' + economics.unit}
