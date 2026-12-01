@@ -1,6 +1,6 @@
 import { emulatorHost } from '../standard/emulatorHost';
 import React, { useState } from 'react';
-import { Linking, Platform, Image, Switch, View } from 'react-native';
+import { Linking, Platform, Image, Switch, View, Text, Pressable } from 'react-native';
 import { signOut } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Row, Segments, readable, ScreenTitle } from './Controls';
@@ -24,6 +24,9 @@ export function Account({ data: d, appearance, setAppearance }) {
     title =
       [f.year, f.make, f.model, f.trim].filter(Boolean).join(' ') ||
       'Vehicle unavailable';
+  const currentVehicleName = (d.profile?.publicVehicleLabel || title)
+    .split(/\s+\d{4}\s*·/)[0]
+    .replace(/\s+(?:4WD|2WD|AWD)$/i, '');
   const date = (v) =>
     v && Number.isFinite(Date.parse(v))
       ? new Date(String(v).slice(0, 10) + 'T12:00:00').toLocaleDateString()
@@ -131,15 +134,7 @@ export function Account({ data: d, appearance, setAppearance }) {
     );
   return (
     <>
-      <Row
-        label="Account"
-        icon="arrow-back"
-        onPress={() => {
-          open('');
-          D(false);
-        }}
-      />
-      <ScreenTitle>{page}</ScreenTitle>
+      {page === 'My vehicles' ? <Pressable accessibilityRole="button" accessibilityLabel="Back to Account" onPress={() => { open(''); D(false); }} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 }}><Ionicons name="arrow-back" size={22} color={c.accent} /><Text style={{ fontSize: 16, color: c.ink }}>Account</Text></Pressable> : <><Row label="Account" icon="arrow-back" onPress={() => { open(''); D(false); }} /><ScreenTitle>{page}</ScreenTitle></>}
       {page === 'Personal information' && (
         <Card>
           <Row label="Registered name" value={f.name} />
@@ -218,51 +213,18 @@ export function Account({ data: d, appearance, setAppearance }) {
         </Card>
       )}
       {page === 'My vehicles' && (
-        <Card>
-          <Type kind="heading">{title}</Type>
-          <Row label="Current vehicle for ride requests" value={d.profile?.publicVehicleLabel || 'No current vehicle selected'} />
-          <Type kind="hint">The current vehicle is also shown in your web account and to operations. Vehicle changes take effect when you next go online.</Type>
-          {app?.vehiclePhotos?.map((uri, i) => (
-            <Image
-              key={uri}
-              accessibilityLabel={'Registered vehicle photo ' + (i + 1)}
-              source={{ uri }}
-              style={{ width: '100%', height: 160, borderRadius: 12 }}
-            />
-          ))}
-          <Row
-            label="Fuel"
-            value={economics?.selection?.fuel || f.fuel || 'Unavailable'}
-          />
-          <Row
-            label="Passenger seats"
-            value={String(app?.passengerSeats || f.seats || 'Unavailable')}
-          />
-          <Row
-            label="Plate"
-            value={
-              d.profile?.publicLicensePlate ||
-              app?.declaredPlate ||
-              'Unavailable'
-            }
-          />
-          <Row label="Dispatch eligibility" value={d.profile?.eligible ? 'Verified for dispatch' : 'Not yet verified'} />
-          <Row
-            label="Declared services"
-            value={f.capabilities || 'None recorded'}
-          />
-          <Row
-            label="Approved services"
-            value={
-              Array.isArray(app?.approvedCapabilities)
-                ? app.approvedCapabilities.join(', ')
-                : 'Unavailable'
-            }
-          />
-          <Type kind="hint">EPA configuration</Type>
-          <Type>{economics?.selection?.configuration || 'Select in Operating expenses'}</Type>
-          <Button secondary title="Manage my vehicles online" onPress={() => Linking.openURL('https://anyryde.com/account?section=My%20vehicles').catch(e => d.M(e.message))} />
-        </Card>
+        <View style={{ backgroundColor: c.card, borderWidth: 1, borderColor: c.line, borderRadius: 16, padding: 14, gap: 9 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            {app?.vehiclePhotos?.[0] && <Image accessibilityLabel="Registered vehicle" source={{ uri: app.vehiclePhotos[0] }} style={{ width: 54, height: 54, borderRadius: 9 }} />}
+            <View style={{ flex: 1 }}><Text accessibilityRole="header" style={{ color: c.ink, fontSize: 20, fontWeight: '700' }}>{currentVehicleName}</Text><Text style={{ color: c.muted, fontSize: 13 }}>Current vehicle for ride requests</Text></View>
+          </View>
+          <Row label="Fuel" value={economics?.selection?.fuel || f.fuel || 'Unavailable'} />
+          <Row label="Passenger seats" value={String(d.profile?.verifiedPassengerSeats || app?.passengerSeats || f.seats || 'Unavailable')} />
+          <Row label="Plate" value={d.profile?.publicLicensePlate || app?.declaredPlate || 'Unavailable'} />
+          <Row label="Dispatch" value={d.profile?.eligible ? 'Eligible for simulated rides' : 'Not yet eligible'} />
+          <View style={{ borderTopWidth: 1, borderTopColor: c.line, paddingTop: 9, gap: 3 }}><Text style={{ color: c.muted, fontSize: 13 }}>EPA configuration</Text><Text style={{ color: c.ink, fontSize: 14 }}>{economics?.selection?.configuration || 'No configuration selected'}</Text></View>
+          <Button secondary title="Manage vehicles online" onPress={() => Linking.openURL('https://anyryde.com/account?section=My%20vehicles').catch(e => d.M(e.message))} />
+        </View>
       )}
       {page === 'Operating expenses' && (
         <Card>
