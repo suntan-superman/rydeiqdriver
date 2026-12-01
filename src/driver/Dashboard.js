@@ -345,7 +345,7 @@ export function Home({ data: d, navigate }) {
             : { flex: 1 }
         }
       >
-        <RideMap point={point || trip?.location} />
+        <RideMap point={point} pickup={trip?.location} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Center on my location"
