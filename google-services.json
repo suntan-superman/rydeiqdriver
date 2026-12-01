@@ -7,33 +7,42 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:649308231342:android:1e6e424c4195c2ba72ff3f",
+        "mobilesdk_app_id": "1:649308231342:android:4a1296d1fbc0a2ab72ff3f",
         "android_client_info": {
           "package_name": "com.rydeiq.driver"
         }
       },
-      "oauth_client": [
-        {
-          "client_id": "649308231342-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
+      "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyB9rIUiKOdcrEI3H8-OZ6STioLImUTfJ9o"
+          "current_key": "AIzaSyALbDwYy88c3ZyECybN_Yy5LO2wE1ATSnc"
         }
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "649308231342-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:649308231342:android:b6268c439e3955a772ff3f",
+        "android_client_info": {
+          "package_name": "com.sjroy5.rydeiq"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyALbDwYy88c3ZyECybN_Yy5LO2wE1ATSnc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
         }
       }
     }
   ],
   "configuration_version": "1"
-} 
+}
