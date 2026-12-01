@@ -88,7 +88,7 @@ export function Account({ data: d, appearance, setAppearance }) {
           {d.s.auth.currentUser?.photoURL || app?.profilePhoto ? (
             <Image
               source={{
-                uri: d.s.auth.currentUser?.photoURL || app.profilePhoto,
+                uri: app?.profilePhoto || d.s.auth.currentUser?.photoURL,
               }}
               style={{ width: 48, height: 48, borderRadius: 24 }}
             />
