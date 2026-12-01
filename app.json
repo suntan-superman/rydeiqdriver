@@ -96,6 +96,14 @@
     "plugins": [
       "./plugins/withAndroidManifestFix.js",
       [
+        "expo-notifications",
+        {
+          "sounds": ["./assets/anyryde-request.wav"],
+          "defaultChannel": "ride-updates",
+          "enableRemoteNotifications": true
+        }
+      ],
+      [
         "expo-location",
         {
           "locationAlwaysAndWhenInUsePermission": "AnyRyde needs location access to match you with nearby rides and provide navigation during trips.",

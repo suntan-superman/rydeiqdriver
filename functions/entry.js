@@ -12,6 +12,11 @@ exports.standardRide = functions.https.onCall(operate);
 
 exports.webWorkspace = require('./webWorkspace');
 
+const notificationDelivery = require('./notificationDelivery');
+exports.notifyDriverInvitation = functions.firestore.document('integrationTests/standard/driverDiscovery/{uid}/offers/{rideId}').onCreate(notificationDelivery.invitation);
+exports.notifyRideTransition = functions.firestore.document('integrationTests/standard/rideRequests/{rideId}').onUpdate(notificationDelivery.rideChanged);
+exports.notifyDriverReview = functions.firestore.document('driverApplications/{uid}').onUpdate(notificationDelivery.reviewChanged);
+
 exports.anyRydeMaps = functions.runWith({secrets:['GOOGLE_MAPS_BACKEND_API_KEY'],maxInstances:10}).https.onCall(require('./maps').lookup);
 
 exports.refreshDriverFuel = functions.pubsub.schedule('0 5 * * *').timeZone('America/Los_Angeles').onRun(()=>require('./vehicleEconomics').refreshFuel());

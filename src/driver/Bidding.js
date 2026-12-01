@@ -12,7 +12,7 @@ import { Button, Card, Field, Type, prices, useColors } from './design';
 import { key } from './session';
 import { httpsCallable } from 'firebase/functions';
 import { position } from './Dashboard';
-export function RequestCard({ offer: o, data: d, now }) {
+export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
   const [fare, F] = useState(
       o.submittedCents != null ? (o.submittedCents / 100).toFixed(2) : '18.00',
     ),
@@ -77,6 +77,7 @@ export function RequestCard({ offer: o, data: d, now }) {
     o.id,
   ]);
   const expired = now >= o.expiresAt;
+  useEffect(() => { if (focus && !expired) { show(true); onFocused?.(); } }, [focus, expired, onFocused]);
   useEffect(() => {
     let alive = true;
     Q(null);
@@ -365,7 +366,7 @@ export function RequestCard({ offer: o, data: d, now }) {
     </Card>
   );
 }
-export function Requests({ data: d }) {
+export function Requests({ data: d, focusRideId, onFocused }) {
   const [now, T] = useState(Date.now());
   useEffect(() => {
     const id = setInterval(() => T(Date.now()), 3000);
@@ -389,7 +390,7 @@ export function Requests({ data: d }) {
       />
       {!d.active &&
         offers.map((o) => (
-          <RequestCard key={o.id} offer={o} data={d} now={now} />
+          <RequestCard key={o.id} offer={o} data={d} now={now} focus={focusRideId === o.id} onFocused={onFocused} />
         ))}
       {(d.active || !offers.length) && (
         <Type>

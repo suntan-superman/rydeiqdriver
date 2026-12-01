@@ -2,9 +2,12 @@ import { emulatorHost } from '../standard/emulatorHost';
 import React, { useState } from 'react';
 import { Linking, Platform, Image, Switch, View } from 'react-native';
 import { signOut } from 'firebase/auth';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Row, Segments, readable, ScreenTitle } from './Controls';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useColors, Button, Card, Field, Type } from './design';
+import { testRequestSound, unregisterPush, registerPush } from './push';
+import { stopBackgroundLocation } from './backgroundLocation';
 export function Account({ data: d, appearance, setAppearance }) {
   const app = d.application,
     f = app?.fields || {},
@@ -49,6 +52,8 @@ export function Account({ data: d, appearance, setAppearance }) {
           .catch(() => false),
         new Promise((resolve) => setTimeout(resolve, 3000)),
       ]);
+    await unregisterPush(d.s).catch(() => {});
+    await stopBackgroundLocation().catch(() => {});
     await signOut(d.s.auth);
   };
   function choosePage(label){
@@ -467,7 +472,15 @@ export function Account({ data: d, appearance, setAppearance }) {
         />
       )}
       {page === 'Notifications' && (
-        <View
+        <><View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Type>Native ride alerts</Type>
+          <Switch value={d.settings.pushAlerts !== false} onValueChange={async pushAlerts => {
+            await d.save({ pushAlerts });
+            await AsyncStorage.setItem('driver:push-alerts', pushAlerts ? 'on' : 'off');
+            if (pushAlerts) await registerPush(d.s).catch(error => d.M(error.message));
+            else await unregisterPush(d.s).catch(error => d.M(error.message));
+          }} />
+        </View><View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
@@ -480,6 +493,8 @@ export function Account({ data: d, appearance, setAppearance }) {
             onValueChange={(notices) => d.save({ notices })}
           />
         </View>
+        <Type kind="hint">Ride requests use native notifications. Device sound and vibration follow your phone settings.</Type>
+        <Row label="Test request sound" onPress={() => testRequestSound().catch(error => d.M(error.message))} /></>
       )}
       {page === 'Safety and support' && (
         <Row

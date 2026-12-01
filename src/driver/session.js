@@ -8,6 +8,7 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { standardClient } from '../standard/standardClient';
 import { pendingStore } from '../standard/standardControls';
+import { startBackgroundLocation, stopBackgroundLocation } from './backgroundLocation';
 export const demo = process.env.EXPO_PUBLIC_STANDARD_DEMO === '1';
 export const key = () =>
   Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
@@ -26,6 +27,7 @@ export function service() {
   singleton = {
     auth,local,
     presence: coordinates => workspace({op:'driverPresence',...coordinates}).then(result=>result.data),
+    notification: payload => workspace({op:'notificationToken',...payload}).then(result=>result.data),
     feeProgress: () => account({op:"driverFeeProgress"}),
     vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
     economics: epaId => account({op:'economics',economicsVersion:2,...(epaId?{epaId}:{})}),
@@ -196,6 +198,12 @@ export function useDriver(s, uid) {
   const active = rides.find(
     (t) => !['completed', 'cancelled', 'expired'].includes(t.status),
   );
+  useEffect(() => {
+    if (!local) return;
+    if (profile?.online === true)
+      startBackgroundLocation(!!active?.id).catch(error => setIssues(previous => ({ ...previous, backgroundLocation: error.message })));
+    else stopBackgroundLocation().catch(() => {});
+  }, [local, profile?.online, active?.id]);
   useEffect(() => {
     if (!local || profile?.online !== true) return;
     let mounted = true;

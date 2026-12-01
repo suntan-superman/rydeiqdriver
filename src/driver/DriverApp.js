@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useContext, createContext } from 'react';
+import React, { useEffect, useState, useContext, createContext, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,12 +14,14 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import { onAuthStateChanged } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Theme, palettes, useColors, Card, Type, Button } from './design';
+import { Theme, palettes, useColors, Card, Type, Button, prices } from './design';
 import { Page, Identity } from './Identity';
 import { service, useDriver } from './session';
 import { Home, Earnings } from './Dashboard';
 import { Requests } from './Bidding';
 import { Account } from './Account';
+import { usePush } from './push';
+import { readable } from './Controls';
 const Stack = createNativeStackNavigator(),
   Session = createContext(null),
   tabs = ['Home', 'Requests', 'Schedule', 'Earnings', 'Account'];
@@ -30,12 +32,46 @@ const icons = {
   Earnings: 'wallet-outline',
   Account: 'person-outline',
 };
+function IncomingRequest({ data: d, navigation }) {
+  const c = useColors();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  const pending = d.active ? [] : d.offers.filter(offer => offer.expiresAt > now && offer.submittedCents == null);
+  if (!pending.length) return null;
+  const offer = pending[0];
+  const remaining = Math.max(0, Math.ceil((offer.expiresAt - now) / 1000));
+  const cost = offer.costEstimate;
+  return <View style={{ padding: 12, marginHorizontal: 12, marginTop: 8, gap: 5, borderWidth: 2,
+    borderColor: c.accent, borderRadius: 16, backgroundColor: c.card }}>
+    <Text style={{ color: c.ink, fontWeight: '800', fontSize: 18 }}>New ride request · {pending.length} pending</Text>
+    <Text style={{ color: c.muted, fontSize: 14 }}>{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')} remaining</Text>
+    <Text style={{ color: c.ink, fontSize: 15 }}>Pickup: {readable(offer.pickupArea, 'Area unavailable')}</Text>
+    <Text style={{ color: c.ink, fontSize: 15 }}>Destination: {readable(offer.destinationArea, 'Area unavailable')}</Text>
+    {Number.isFinite(offer.pickupMiles) && Number.isFinite(offer.pickupMinutes) &&
+      <Text style={{ color: c.muted, fontSize: 13 }}>{offer.pickupMiles} mi · {offer.pickupMinutes} min to pickup</Text>}
+    <Text style={{ color: c.muted, fontSize: 13 }}>{offer.passengerMiles} mi · {offer.tripMinutes} min trip · {offer.passengerCount || 1} passenger(s)</Text>
+    {Number.isFinite(cost?.energyCents) && Number.isFinite(cost?.wearCents) &&
+      <Text style={{ color: c.muted, fontSize: 13 }}>Estimated vehicle expenses {prices(cost.energyCents + cost.wearCents)}</Text>}
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      <Pressable accessibilityRole="button" onPress={() => navigation.navigate('Requests', { rideId: offer.id })}
+        style={{ flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 10, backgroundColor: c.accent }}>
+        <Text style={{ color: c.on, fontWeight: '700' }}>Review and bid</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" onPress={() => d.send('decline', offer.id, { expectedRevision: offer.revision || 0 })}
+        style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}><Text style={{ color: c.ink }}>Decline</Text></Pressable>
+    </View>
+  </View>;
+}
 function Section({ navigation, route }) {
   const { data: d, appearance, setAppearance } = useContext(Session),
     name = route.name,
     c = useColors();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 3000); return () => clearInterval(timer); }, []);
+  const pendingCount = d.offers.filter(offer => offer.expiresAt > now && offer.submittedCents == null).length;
   return (
     <>
+      <IncomingRequest data={d} navigation={navigation} />
       {name === 'Home' ? (
         <Home data={d} navigate={navigation.navigate} />
       ) : (
@@ -51,7 +87,7 @@ function Section({ navigation, route }) {
             />
           )}
           {name === 'Requests' ? (
-            <Requests data={d} />
+            <Requests data={d} focusRideId={route.params?.rideId} onFocused={() => navigation.setParams({ rideId: null })} />
           ) : name === 'Earnings' ? (
             <Earnings data={d} />
           ) : name === 'Account' ? (
@@ -125,6 +161,11 @@ function Section({ navigation, route }) {
               size={22}
               color={name === tab ? c.accent : c.muted}
             />
+            {tab === 'Requests' && pendingCount > 0 &&
+              <View style={{ position: 'absolute', top: 0, right: 12, minWidth: 18, height: 18, borderRadius: 9,
+                backgroundColor: c.alert, alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: c.on, fontSize: 11, fontWeight: '800' }}>{pendingCount}</Text>
+              </View>}
             <Text
               style={{
                 color: name === tab ? c.accent : c.muted,
@@ -142,9 +183,11 @@ function Section({ navigation, route }) {
 }
 function Signed({ s, user, appearance, setAppearance }) {
   const data = useDriver(s, user.uid);
+  const navigation = useRef(null);
+  usePush(s, navigation, data.refresh, data.M);
   return (
     <Session.Provider value={{ data, appearance, setAppearance }}>
-      <NavigationContainer>
+      <NavigationContainer ref={navigation}>
         <Stack.Navigator
           screenOptions={{ headerShown: false, animation: 'none' }}
         >

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Linking,
   Platform,
+  Alert,
   View,
   Text,
   Pressable,
@@ -17,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Row, Segments, readable, ScreenTitle } from './Controls';
 import RideMap from './RideMap';
 import { key } from './session';
+import { startBackgroundLocation, stopBackgroundLocation } from './backgroundLocation';
 const stages = {
   awarded: ['Proceed to pickup', 'en_route'],
   en_route: ['Arrived at pickup', 'arrived'],
@@ -486,9 +488,15 @@ export function Home({ data: d, navigate }) {
           accessibilityLabel="Online availability"
           value={online}
           disabled={!d.s.local || (!online && !eligible) || d.busy}
-          onValueChange={(value) =>
-            d.send('availability', key(), { online: value })
-          }
+          onValueChange={async value => {
+            if (!(await d.send('availability', key(), { online: value }))) return;
+            if (!value) { await stopBackgroundLocation().catch(() => {}); return; }
+            Alert.alert('Background location while online',
+              'Allow AnyRyde to update your location while the app is minimized or the screen is locked. Going offline stops tracking.', [
+                { text: 'Not now', style: 'cancel' },
+                { text: 'Allow', onPress: () => startBackgroundLocation(!!trip?.id, true).catch(error => d.M(error.message)) },
+              ]);
+          }}
         />
       </View>
       {overflow ? (
