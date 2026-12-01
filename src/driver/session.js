@@ -2,6 +2,7 @@ import {ownWorkspace,usePersonalRecords} from './personal';
 import {emulatorHost} from '../standard/emulatorHost';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, AppState } from 'react-native';
+import * as Location from 'expo-location';
 import { doc, collection, query, where, onSnapshot } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -49,6 +50,7 @@ export function useDriver(s, uid) {
     [busy, B] = useState(false),
     [generation, G] = useState(0);
   const [economics, setEconomics]=useState(null),[economicsError,setEconomicsError]=useState('');
+  const [presencePosition, setPresencePosition] = useState(null);
   useEffect(()=>{
     let current=true;
     if(application) s.economics().then(v=>{if(current){setEconomics(v);setEconomicsError('');}}).catch(()=>{if(current)setEconomicsError('Automatic vehicle data is unavailable.');});
@@ -194,10 +196,36 @@ export function useDriver(s, uid) {
   const active = rides.find(
     (t) => !['completed', 'cancelled', 'expired'].includes(t.status),
   );
+  useEffect(() => {
+    if (!local || profile?.online !== true) return;
+    let mounted = true;
+    let reporting = false;
+    const report = async () => {
+      if (!mounted || reporting || AppState.currentState !== 'active') return;
+      reporting = true;
+      try {
+        const permission = await Location.getForegroundPermissionsAsync();
+        if (permission.status !== 'granted') return;
+        const { coords } = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        if (!mounted) return;
+        const coordinates = { latitude: coords.latitude, longitude: coords.longitude,
+          ...(Number.isFinite(coords.heading) && coords.heading >= 0 ? { heading: coords.heading } : {}) };
+        setPresencePosition(coordinates);
+        await s.presence(coordinates);
+      } catch (error) {
+        if (mounted) setIssues(previous => ({ ...previous, presence: error.message }));
+      } finally { reporting = false; }
+    };
+    report();
+    const timer = setInterval(report, active?.id ? 10000 : 30000);
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') report(); });
+    return () => { mounted = false; clearInterval(timer); subscription.remove(); };
+  }, [local, profile?.online, active?.id, s]);
   return {
     uid, economics, economicsError, setEconomics, personalHistory, settlements, issues,
     s: { ...s, local },
     profile,
+    presencePosition,
     application,
     reliability,
     offers,
