@@ -220,6 +220,8 @@ export function Account({ data: d, appearance, setAppearance }) {
       {page === 'My vehicles' && (
         <Card>
           <Type kind="heading">{title}</Type>
+          <Row label="Current vehicle for ride requests" value={d.profile?.publicVehicleLabel || 'No current vehicle selected'} />
+          <Type kind="hint">The current vehicle is also shown in your web account and to operations. Vehicle changes take effect when you next go online.</Type>
           {app?.vehiclePhotos?.map((uri, i) => (
             <Image
               key={uri}
@@ -244,12 +246,7 @@ export function Account({ data: d, appearance, setAppearance }) {
               'Unavailable'
             }
           />
-          <Row
-            label="Dispatch vehicle"
-            value={
-              app?.verifiedVehicle ? 'Verified' : 'Verification unavailable'
-            }
-          />
+          <Row label="Dispatch eligibility" value={d.profile?.eligible ? 'Verified for dispatch' : 'Not yet verified'} />
           <Row
             label="Declared services"
             value={f.capabilities || 'None recorded'}
