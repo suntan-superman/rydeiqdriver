@@ -50,6 +50,7 @@ export function useDriver(s, uid) {
     [settings, S] = useState(null),
     [pending, U] = useState(null),
     [busy, B] = useState(false),
+    [availabilityBusy, setAvailabilityBusy] = useState(false),
     [generation, G] = useState(0);
   const [economics, setEconomics]=useState(null),[economicsError,setEconomicsError]=useState('');
   const [presencePosition, setPresencePosition] = useState(null);
@@ -77,9 +78,13 @@ export function useDriver(s, uid) {
   useEffect(() => {
     let alive = true;
     Promise.allSettled([AsyncStorage.getItem(appKey), pendingStore.get(uid)])
-      .then(([opts, payload]) => {
+      .then(async ([opts, payload]) => {
+        const saved = payload.status==='fulfilled' ? JSON.parse(payload.value || 'null') : null;
+        // Availability is a repeatable state change. An old timeout must not
+        // block the driver from changing it after reopening the app.
+        if (saved?.operation === 'availability') await pendingStore.remove(uid).catch(() => {});
         if (alive) {
-          pendingRef.current = payload.status==='fulfilled' ? JSON.parse(payload.value || 'null') : null;
+          pendingRef.current = saved?.operation === 'availability' ? null : saved;
           U(pendingRef.current);
           S(opts.status==='fulfilled' ? JSON.parse(opts.value || '{}') : {});
           if(opts.status==='rejected' || payload.status==='rejected') M('Some saved device settings could not be loaded.');
@@ -152,6 +157,24 @@ export function useDriver(s, uid) {
     if (!local) { M('Simulated dispatch is unavailable for this account.'); return false; }
     if (!settings) { M('Loading driver settings. Try again in a moment.'); return false; }
     if (lock.current) { M('Another ride action is still processing.'); return false; }
+    if (operation === 'availability' && !retry) {
+      lock.current = true;
+      B(true);
+      setAvailabilityBusy(true);
+      M('Updating availability…');
+      try {
+        await local.send({ operation, rideId, key: key(), ...extra });
+        M('');
+        return true;
+      } catch (e) {
+        M('Could not confirm availability. Check the status above and try the switch again.');
+        return false;
+      } finally {
+        lock.current = false;
+        B(false);
+        setAvailabilityBusy(false);
+      }
+    }
     if (pendingRef.current && !retry) {
       M('Retry your interrupted request first.');
       return false;
@@ -250,6 +273,7 @@ export function useDriver(s, uid) {
     save,
     send,
     busy,
+    availabilityBusy,
     pending,
     retry: () => send(null, null, {}, true),
     refresh: () => G((n) => n + 1),

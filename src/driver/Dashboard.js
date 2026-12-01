@@ -477,7 +477,9 @@ export function Home({ data: d, navigate }) {
             {online ? 'Online' : 'Offline'}
           </Text>
           <Type kind="hint">
-            {!d.s.local
+            {d.availabilityBusy
+              ? 'Updating availability…'
+              : !d.s.local
               ? 'Simulated dispatch disabled'
               : eligible
                 ? '✓ Verified for dispatch'
