@@ -11,7 +11,25 @@ import { Row, Segments, readable, ScreenTitle } from './Controls';
 import { Button, Card, Field, Type, prices, useColors } from './design';
 import { key } from './session';
 import { httpsCallable } from 'firebase/functions';
+import * as Location from 'expo-location';
 import { position } from './Dashboard';
+
+async function pickupPosition() {
+  const permission = await Location.getForegroundPermissionsAsync();
+  if (permission.status === 'granted') {
+    const recent = await Location.getLastKnownPositionAsync({ maxAge: 60000, requiredAccuracy: 100 });
+    if (recent) return { latitude: recent.coords.latitude, longitude: recent.coords.longitude };
+  }
+  let timer;
+  try {
+    return await Promise.race([
+      position(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Location timed out')), 12000); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
   const [fare, F] = useState(
       o.submittedCents != null ? (o.submittedCents / 100).toFixed(2) : '18.00',
@@ -23,13 +41,14 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
   const [miles, setMiles] = useState(''),
     [minutes, setMinutes] = useState('');
   const [routing, setRouting] = useState('idle');
+  const [routeAttempt, retryRoute] = useState(0);
   const hasRoute = o.approachSource === 'Google driving route';
   const functions = d.s.local?.fn;
   useEffect(() => {
     if (!open || hasRoute || !functions) return;
     let active = true;
     setRouting('loading');
-    position()
+    pickupPosition()
       .then(
         (start) =>
           active &&
@@ -47,7 +66,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
     return () => {
       active = false;
     };
-  }, [open, hasRoute, functions, o.id]);
+  }, [open, hasRoute, functions, o.id, routeAttempt]);
   const needsApproach =
     o.approachSource === 'Driver profile fallback' || !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes);
   const approach = useMemo(
@@ -84,8 +103,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
     E('');
     if (
       expired ||
-      (!open && needsApproach) ||
-      (open && functions && !hasRoute && routing !== 'fallback')
+      (!open && needsApproach)
     )
       return;
     if (
@@ -117,7 +135,11 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
             ...(approach ? { approach } : {}),
           })
           .then((v) => alive && Q({ ...v, token }))
-          .catch((e) => alive && E(e.message))
+          .catch((e) => alive && E(
+            ['deadline-exceeded', 'internal', 'unavailable'].includes(String(e.code || '').split('/').pop())
+              ? 'Fare estimate is taking too long. Reopen this request to retry.'
+              : e.message,
+          ))
           .finally(() => clearTimeout(giveUp)),
       250,
     );
@@ -137,9 +159,6 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
     overrides,
     needsApproach,
     approach,
-    routing,
-    hasRoute,
-    functions,
   ]);
   const q = result?.token === token ? result.quote : null;
   const c = useColors();
@@ -231,9 +250,12 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                   <Type>Calculating pickup route…</Type>
                 )}
                 {routing === 'fallback' && (
-                  <Type kind="hint">
-                    Automatic routing unavailable. Enter a pickup estimate or bid with partial costs.
-                  </Type>
+                  <>
+                    <Type kind="hint">
+                      Pickup routing did not complete. The estimate below excludes the drive to pickup until you enter it manually.
+                    </Type>
+                    <Button secondary title="Retry automatic pickup route" onPress={() => retryRoute(n => n + 1)} />
+                  </>
                 )}
                 {needsApproach && (!functions || routing === 'fallback') && (
                   <>
@@ -276,6 +298,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                   />
                 </View>
                 {!!error && <Type kind="error">{error}</Type>}
+                {!q && !error && <Type kind="hint">Calculating fare and vehicle costs…</Type>}
                 {q && (
                   <>
                     <Row

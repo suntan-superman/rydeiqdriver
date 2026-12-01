@@ -185,10 +185,10 @@ export function useDriver(s, uid) {
         pendingRef.current = null;
         U(null);
       }
-      M(
-        e.message +
-          (pendingRef.current ? ' Reconnect and retry the same request.' : ''),
-      );
+      const code = String(e.code || '').split('/').pop();
+      const transient = ['deadline-exceeded', 'internal', 'unavailable'].includes(code);
+      M((transient ? 'The service did not confirm this action.' : e.message) +
+        (pendingRef.current ? ' Check the current ride status, then use Retry interrupted request.' : ''));
       return false;
     } finally {
       lock.current = false;
