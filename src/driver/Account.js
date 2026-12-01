@@ -18,7 +18,8 @@ export function Account({ data: d, appearance, setAppearance }) {
   const [displayName,setDisplayName]=useState('');
   React.useEffect(()=>{setDisplayName(app?.displayName||f.name||'');},[app?.displayName,f.name]);
   const [page, open] = useState(''),
-    [matching, match] = useState(false);
+    [matching, match] = useState(false),
+    [editingExpenses, setEditingExpenses] = useState(false);
   const c = useColors(),
     economics = d.economics,
     title =
@@ -62,6 +63,7 @@ export function Account({ data: d, appearance, setAppearance }) {
   function choosePage(label){
     if(label==='Operating expenses'){
       E(String(d.settings.efficiency??''));P(String(d.settings.price??''));W(String(d.settings.wearCentsPerMile??''));
+      setEditingExpenses(false);
     }
     open(label);
   }
@@ -134,7 +136,7 @@ export function Account({ data: d, appearance, setAppearance }) {
     );
   return (
     <>
-      {page === 'My vehicles' ? <Pressable accessibilityRole="button" accessibilityLabel="Back to Account" onPress={() => { open(''); D(false); }} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 }}><Ionicons name="arrow-back" size={22} color={c.accent} /><Text style={{ fontSize: 16, color: c.ink }}>Account</Text></Pressable> : <><Row label="Account" icon="arrow-back" onPress={() => { open(''); D(false); }} /><ScreenTitle>{page}</ScreenTitle></>}
+      {['My vehicles', 'Operating expenses'].includes(page) ? <><Pressable accessibilityRole="button" accessibilityLabel="Back to Account" onPress={() => { open(''); D(false); }} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 }}><Ionicons name="arrow-back" size={22} color={c.accent} /><Text style={{ fontSize: 16, color: c.ink }}>Account</Text></Pressable>{page === 'Operating expenses' && <Text accessibilityRole="header" style={{ color: c.ink, fontSize: 22, fontWeight: '700' }}>Operating expenses</Text>}</> : <><Row label="Account" icon="arrow-back" onPress={() => { open(''); D(false); }} /><ScreenTitle>{page}</ScreenTitle></>}
       {page === 'Personal information' && (
         <Card>
           <Row label="Registered name" value={f.name} />
@@ -227,16 +229,13 @@ export function Account({ data: d, appearance, setAppearance }) {
         </View>
       )}
       {page === 'Operating expenses' && (
-        <Card>
-          <Type kind="heading">{title}</Type>
+        <View style={{ backgroundColor: c.card, borderWidth: 1, borderColor: c.line, borderRadius: 16, padding: 14, gap: 9 }}>
+          <Text accessibilityRole="header" style={{ color: c.ink, fontSize: 20, fontWeight: '700' }}>{currentVehicleName}</Text>
           {!economics && (
             <Type>{d.economicsError || 'Loading vehicle and fuel data…'}</Type>
           )}
           {!!economics?.issue && <Type>{economics.issue}</Type>}
-          <Row
-            label="EPA configuration"
-            value={economics?.selection?.configuration || 'No confirmed match'}
-          />
+          <View style={{ gap: 3 }}><Text style={{ color: c.muted, fontSize: 13 }}>EPA configuration</Text><Text style={{ color: c.ink, fontSize: 14 }}>{economics?.selection?.configuration || 'No confirmed match'}</Text></View>
           {economics?.options?.length > 0 && (
             <Row
               label="Select vehicle configuration"
@@ -262,17 +261,16 @@ export function Account({ data: d, appearance, setAppearance }) {
           {economics && (
             <>
               <Row
-                label="Automatic efficiency"
+                label={d.settings.efficiency ? 'Efficiency · manual' : 'EPA efficiency'}
                 value={
-                  economics.efficiency==null?'Unavailable':economics.efficiency.toFixed(2) + ' mi/' + economics.unit
+                  (d.settings.efficiency || economics.efficiency)==null?'Unavailable':Number(d.settings.efficiency || economics.efficiency).toFixed(2) + ' mi/' + economics.unit
                 }
               />
               <Type kind="hint">{economics.efficiencySource} · {economics.selection?.fuel || 'Fuel type unconfirmed'}</Type>
               {!!economics.warning && <Type kind="hint">{economics.warning}</Type>}
-              <Button secondary title="Change vehicle MPG on web" onPress={() => Linking.openURL('https://anyryde.com/account?section=Operating%20expenses').catch(e => d.M(e.message))} />
               <Row
-                label="Automatic price"
-                value={economics.price==null?'Unavailable':'$' + economics.price.toFixed(3) + '/' + economics.unit}
+                label={d.settings.price ? 'Fuel price · manual' : 'Fuel price · automatic'}
+                value={(d.settings.price || economics.price)==null?'Unavailable':'$' + Number(d.settings.price || economics.price).toFixed(3) + '/' + economics.unit}
               />
               <Type kind="hint">
                 {economics.priceSource}{' '}
@@ -280,23 +278,6 @@ export function Account({ data: d, appearance, setAppearance }) {
                   ? new Date(economics.observed).toISOString().slice(0, 10)
                   : ''}
               </Type>
-              <Row
-                label="Effective efficiency"
-                value={
-                  String(d.settings.efficiency || economics.efficiency || 'Unavailable') +
-                  ' mi/' +
-                  economics.unit
-                }
-              />
-              <Row
-                label="Effective price"
-                value={
-                  (d.settings.price || economics.price)==null ? 'Unavailable' : '$' +
-                  (d.settings.price || economics.price) +
-                  '/' +
-                  economics.unit
-                }
-              />
               <Row
                 label="Operating cost per mile"
                 value={
@@ -314,6 +295,8 @@ export function Account({ data: d, appearance, setAppearance }) {
               </Type>
             </>
           )}
+          <Button secondary title={editingExpenses ? 'Hide expense overrides' : 'Edit expense overrides'} onPress={() => setEditingExpenses(!editingExpenses)} />
+          {editingExpenses && <>
           <Field
             label={
               'Efficiency override (mi/' +
@@ -348,7 +331,9 @@ export function Account({ data: d, appearance, setAppearance }) {
               W('');
             }}
           />
-        </Card>
+          <Button secondary title="Change vehicle MPG on web" onPress={() => Linking.openURL('https://anyryde.com/account?section=Operating%20expenses').catch(e => d.M(e.message))} />
+          </>}
+        </View>
       )}
       {page === 'Reliability' && (
         <Card>
