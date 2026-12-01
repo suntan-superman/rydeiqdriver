@@ -22,7 +22,14 @@ async function identity() {
   return id;
 }
 
-export async function registerPush(s) {
+let registration;
+export async function registerPush(s, devicePushToken) {
+  if (registration) return registration;
+  registration = registerPushOnce(s, devicePushToken);
+  try { return await registration; } finally { registration = null; }
+}
+
+async function registerPushOnce(s, devicePushToken) {
   if (!Device.isDevice || !projectId || Platform.OS === 'web') return false;
   if (await AsyncStorage.getItem('driver:push-alerts') === 'off') return false;
   if (Platform.OS === 'android') {
@@ -37,18 +44,23 @@ export async function registerPush(s) {
   let permission = await Notifications.getPermissionsAsync();
   if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
   if (!permission.granted) return false;
-  const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+  // A token-change event already includes the native token. Fetching it again
+  // can emit another event and repeatedly register the same device.
+  const token = (await Notifications.getExpoPushTokenAsync({ projectId, ...(devicePushToken ? { devicePushToken } : {}) })).data;
+  const accountTokenKey = tokenKey + ':' + s.auth.currentUser?.uid;
+  if (token === await AsyncStorage.getItem(accountTokenKey)) return true;
   const deviceId = await identity();
   await s.notification({ action: 'register', deviceId, token, appRole: 'driver', platform: Platform.OS });
-  await AsyncStorage.setItem(tokenKey, token);
+  await AsyncStorage.setItem(accountTokenKey, token);
   return true;
 }
 
 export async function unregisterPush(s) {
-  const [deviceId, token] = await Promise.all([AsyncStorage.getItem(deviceKey), AsyncStorage.getItem(tokenKey)]);
+  const accountTokenKey = tokenKey + ':' + s.auth.currentUser?.uid;
+  const [deviceId, token] = await Promise.all([AsyncStorage.getItem(deviceKey), AsyncStorage.getItem(accountTokenKey)]);
   if (!deviceId) return;
   await s.notification({ action: 'unregister', deviceId, token, appRole: 'driver', platform: Platform.OS });
-  await AsyncStorage.removeItem(tokenKey);
+  await AsyncStorage.removeItem(accountTokenKey);
 }
 
 export async function testRequestSound() {
@@ -63,7 +75,7 @@ export function usePush(s, navigation, refresh, report) {
   callbacks.current = { refresh, report };
   useEffect(() => {
     registerPush(s).catch(error => callbacks.current.report(error.message));
-    const tokenListener = Notifications.addPushTokenListener(() => { registerPush(s).catch(error => callbacks.current.report(error.message)); });
+    const tokenListener = Notifications.addPushTokenListener(devicePushToken => { registerPush(s, devicePushToken).catch(error => callbacks.current.report(error.message)); });
     const open = response => {
       const data = response?.notification?.request?.content?.data || {};
       const id = data.eventId || response?.notification?.request?.identifier;
