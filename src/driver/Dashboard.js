@@ -9,6 +9,7 @@ import {
   Modal,
   ScrollView,
   useWindowDimensions,
+  AppState,
 } from 'react-native';
 import * as Location from 'expo-location';
 import { Button, Card, Type, prices, useColors } from './design';
@@ -37,7 +38,8 @@ export async function position() {
   const { coords } = await Location.getCurrentPositionAsync({
     accuracy: Location.Accuracy.Balanced,
   });
-  return { latitude: coords.latitude, longitude: coords.longitude };
+  return { latitude: coords.latitude, longitude: coords.longitude,
+    ...(Number.isFinite(coords.heading) && coords.heading >= 0 ? { heading: coords.heading } : {}) };
 }
 export function Totals({ d, period = 'Today', details = false }) {
   if (d.issues.earnings)
@@ -288,6 +290,29 @@ export function Home({ data: d, navigate }) {
     [now, setNow] = useState(Date.now);
   const trip = d.active,
     online = d.profile?.online === true;
+  const canReport = !!d.s?.local;
+  const presence = d.s?.presence;
+  const reportMessage = d.M;
+  useEffect(() => {
+    if (!online || !canReport || !presence) return;
+    let active = true;
+    const report = async () => {
+      if (!active || AppState.currentState !== 'active') return;
+      try {
+        const coordinates = await position();
+        if (active) {
+          P(coordinates);
+          await presence(coordinates);
+        }
+      } catch (error) {
+        if (active) reportMessage(error.message);
+      }
+    };
+    report();
+    const timer = setInterval(report, trip?.id ? 10000 : 30000);
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') report(); });
+    return () => { active = false; clearInterval(timer); subscription.remove(); };
+  }, [online, trip?.id, canReport, presence, reportMessage]);
   const outstanding = d.application?.outstanding || [];
   const eligible =
     d.profile?.eligible === true &&

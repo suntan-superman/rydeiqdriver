@@ -24,6 +24,7 @@ export function service() {
   const account = ownWorkspace(workspace,auth,'driver');
   singleton = {
     auth,local,
+    presence: coordinates => workspace({op:'driverPresence',...coordinates}).then(result=>result.data),
     feeProgress: () => account({op:"driverFeeProgress"}),
     vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
     economics: epaId => account({op:'economics',economicsVersion:2,...(epaId?{epaId}:{})}),

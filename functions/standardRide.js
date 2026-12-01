@@ -169,6 +169,15 @@ async function operate(input, context) {
       const [profile,cooldown,application]=await Promise.all([tx.get(profileRef),tx.get(db.doc('driver_cooldowns/'+uid)),tx.get(db.doc('driverApplications/'+uid))]);
       if(!profile.exists || (input.online && (!dispatchVerified(profile,application)||!(await currentDriver(tx,profile))||cooldown.get('until_ts')?.toMillis()>Date.now())))fail('permission-denied','Dispatch eligibility and a verified vehicle are required');
       tx.update(profileRef,{online:input.online});
+      const presenceRef = require('firebase-admin').firestore().doc('opsDriverPresence/' + uid);
+      if (input.online) tx.set(presenceRef, {
+        online: true, eligible: profile.get('eligible') === true,
+        vehicleId: profile.get('vehicleId') || null,
+        vehicleLabel: profile.get('publicVehicleLabel') || null,
+        driverName: profile.get('publicName') || null,
+        latitude: null, longitude: null, heading: null, updatedAt: null, rideId: null, rideStatus: null,
+      });
+      else tx.delete(presenceRef);
     } else if (['saveDefault','addMethod','removeMethod'].includes(operation)) {
       const pref=db.doc('paymentPreferences/'+uid), saved=await tx.get(pref);
       const defaultMethod=saved.get('defaultMethod')||'sim-default';
