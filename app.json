@@ -99,7 +99,7 @@
       [
         "expo-notifications",
         {
-          "sounds": ["./assets/anyryde-request.wav"],
+          "sounds": ["./assets/anyryde_request.wav"],
           "defaultChannel": "ride-updates",
           "enableRemoteNotifications": true
         }

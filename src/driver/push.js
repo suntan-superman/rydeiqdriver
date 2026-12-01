@@ -28,7 +28,7 @@ export async function registerPush(s) {
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('ride-requests', {
       name: 'Ride requests', importance: Notifications.AndroidImportance.MAX,
-      sound: 'anyryde-request.wav', vibrationPattern: [0, 250, 120, 250],
+      sound: 'anyryde_request.wav', vibrationPattern: [0, 250, 120, 250],
     });
     await Notifications.setNotificationChannelAsync('ride-updates', {
       name: 'Ride updates', importance: Notifications.AndroidImportance.HIGH, sound: 'default',
@@ -54,7 +54,7 @@ export async function unregisterPush(s) {
 export async function testRequestSound() {
   await Notifications.scheduleNotificationAsync({
     content: { title: 'AnyRyde sound test', body: 'This is how a new ride request sounds.',
-      sound: 'anyryde-request.wav', channelId: 'ride-requests' }, trigger: null,
+      sound: 'anyryde_request.wav', channelId: 'ride-requests' }, trigger: null,
   });
 }
 
