@@ -9,6 +9,7 @@ import {
   Switch,
   Modal,
   ScrollView,
+  Image,
   useWindowDimensions,
 } from 'react-native';
 import * as Location from 'expo-location';
@@ -285,12 +286,19 @@ export function Home({ data: d, navigate }) {
   const c = useColors(),
     { fontScale, width, height } = useWindowDimensions();
   const [point, P] = useState(null),
+    [rider, setRider] = useState(null),
     [confirm, C] = useState(false),
     [showTrip, setShowTrip] = useState(false);
   const [viewport, setViewport] = useState(0),
     [now, setNow] = useState(Date.now);
   const trip = d.active,
     online = d.profile?.online === true;
+  useEffect(() => {
+    if (!trip?.id || !d.s.participant) { setRider(null); return; }
+    let alive = true;
+    d.s.participant(trip.id).then(value => {if (alive) setRider(value);}).catch(() => {});
+    return () => {alive = false;};
+  }, [trip?.id]);
   useEffect(() => {
     if (d.presencePosition) P(d.presencePosition);
   }, [d.presencePosition]);
@@ -347,7 +355,7 @@ export function Home({ data: d, navigate }) {
             : { flex: 1 }
         }
       >
-        <RideMap point={point} pickup={trip?.location} />
+        <RideMap point={point} pickup={trip?.pickupPoint} destination={trip?.dropoffPoint} />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Center on my location"
@@ -520,6 +528,14 @@ export function Home({ data: d, navigate }) {
             />
             <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
               <Type kind="heading">{labels[trip.status]}</Type>
+              <View style={{height:240,borderRadius:16,overflow:'hidden'}}>
+                <RideMap point={point} pickup={trip.pickupPoint} destination={trip.dropoffPoint} />
+              </View>
+              <Card><View style={{flexDirection:'row',alignItems:'center',gap:12}}>
+                {rider?.photo && <Image source={{uri:rider.photo}} accessibilityLabel="Rider photo"
+                  style={{width:52,height:52,borderRadius:26}} />}
+                <Type kind="heading">{rider?.name || 'Your rider'}</Type>
+              </View></Card>
               {trip.location?.observedAt && (
                 <Type kind="hint">
                   Location last shared at{' '}
@@ -562,9 +578,6 @@ export function Home({ data: d, navigate }) {
                     title="Share current location"
                     onPress={() => locate(true)}
                   />
-                  <Type kind="hint">
-                    Rider contact details are unavailable for this pilot trip.
-                  </Type>
                   <Button
                     secondary
                     title="Trip support"

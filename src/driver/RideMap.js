@@ -16,10 +16,15 @@ const darkMapStyle = [
   {featureType:'water',elementType:'geometry',stylers:[{color:'#21617a'}]},
   {featureType:'water',elementType:'labels.text.fill',stylers:[{color:'#d4ecf4'}]},
 ];
-export default function RideMap({ point, driver, pickup }) {
+export default function RideMap({ point, driver, pickup, destination }) {
   const map = useRef(null),
     c = useColors();
   useEffect(() => {
+    const markers = [point, pickup, destination].filter(Boolean);
+    if (markers.length > 1) map.current?.fitToCoordinates(markers, {
+      edgePadding:{top:45,bottom:45,left:35,right:35},animated:true,
+    });
+    else {
     const p = driver || point || pickup;
     if (p)
       map.current?.animateToRegion(
@@ -31,7 +36,8 @@ export default function RideMap({ point, driver, pickup }) {
         },
         250,
       );
-  }, [driver, point, pickup]);
+    }
+  }, [driver, point, pickup, destination]);
   const center = driver || point || pickup || { latitude: 35.3733, longitude: -119.0187 };
   return (
     <MapView
@@ -52,6 +58,7 @@ export default function RideMap({ point, driver, pickup }) {
         </View>
       </Marker>}
       {pickup && <Marker coordinate={pickup} title="Ride pickup" />}
+      {destination && <Marker coordinate={destination} title="Destination" />}
       {driver && <Marker coordinate={driver} title="Assigned driver" />}
     </MapView>
   );

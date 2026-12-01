@@ -28,6 +28,7 @@ export function service() {
     auth,local,
     presence: coordinates => workspace({op:'driverPresence',...coordinates}).then(result=>result.data),
     notification: payload => workspace({op:'notificationToken',...payload}).then(result=>result.data),
+    participant: rideId => workspace({op:'rideParticipant',role:'driver',rideId}).then(result=>result.data),
     feeProgress: () => account({op:"driverFeeProgress"}),
     vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
     economics: epaId => account({op:'economics',economicsVersion:2,...(epaId?{epaId}:{})}),
