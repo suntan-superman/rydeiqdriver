@@ -348,7 +348,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                 )}
                 {o.submittedCents != null && (
                   <Row
-                    label="Withdraw bid"
+                    label={d.busy && d.pending?.operation === 'withdraw' && d.pending?.rideId === o.id ? 'Withdrawing bid…' : 'Withdraw bid'}
                     onPress={async () => {
                       if (
                         !d.busy &&
@@ -361,7 +361,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                   />
                 )}
                 <Row
-                  label="Decline request"
+                  label={d.busy && d.pending?.operation === 'decline' && d.pending?.rideId === o.id ? 'Declining request…' : 'Decline request'}
                   onPress={async () => {
                     if (
                       !d.busy &&
@@ -373,11 +373,19 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                   }}
                 />
                 {!!d.message && <Type kind="hint">{d.message}</Type>}
+                {d.pending && !d.busy && (
+                  <Button secondary title="Retry interrupted action" onPress={async () => {
+                    const operation = d.pending.operation;
+                    if (await d.retry() && operation === 'decline') show(false);
+                  }} />
+                )}
               </ScrollView>
               <Button
                 disabled={!q || expired || d.busy}
                 title={
-                  (o.submittedCents != null ? 'Revise bid' : 'Submit bid') +
+                  (d.busy && d.pending?.rideId === o.id && d.pending?.operation === 'bid'
+                    ? 'Submitting bid…'
+                    : o.submittedCents != null ? 'Revise bid' : 'Submit bid') +
                   (q ? ' · ' + prices(cents) : '')
                 }
                 onPress={submit}

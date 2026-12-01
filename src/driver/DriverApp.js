@@ -57,9 +57,15 @@ function IncomingRequest({ data: d, navigation }) {
         style={{ flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 10, backgroundColor: c.accent }}>
         <Text style={{ color: c.on, fontWeight: '700' }}>Review and bid</Text>
       </Pressable>
-      <Pressable accessibilityRole="button" onPress={() => d.send('decline', offer.id, { expectedRevision: offer.revision || 0 })}
-        style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}><Text style={{ color: c.ink }}>Decline</Text></Pressable>
+      <Pressable accessibilityRole="button" disabled={d.busy} onPress={() => d.send('decline', offer.id, { expectedRevision: offer.revision || 0 })}
+        style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}><Text style={{ color: c.ink }}>
+          {d.busy && d.pending?.operation === 'decline' && d.pending?.rideId === offer.id ? 'Declining…' : 'Decline'}
+        </Text></Pressable>
     </View>
+    {!!d.message && <Text style={{ color: c.muted, fontSize: 13 }}>{d.message}</Text>}
+    {d.pending && !d.busy && <Pressable accessibilityRole="button" onPress={d.retry} style={{ minHeight: 44, justifyContent: 'center' }}>
+      <Text style={{ color: c.accent, fontWeight: '700' }}>Retry interrupted action</Text>
+    </Pressable>}
   </View>;
 }
 function Section({ navigation, route }) {

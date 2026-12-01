@@ -149,7 +149,9 @@ export function useDriver(s, uid) {
     S(next);
   }
   async function send(operation, rideId, extra = {}, retry = false) {
-    if (!local || !settings || lock.current) return false;
+    if (!local) { M('Simulated dispatch is unavailable for this account.'); return false; }
+    if (!settings) { M('Loading driver settings. Try again in a moment.'); return false; }
+    if (lock.current) { M('Another ride action is still processing.'); return false; }
     if (pendingRef.current && !retry) {
       M('Retry your interrupted request first.');
       return false;
