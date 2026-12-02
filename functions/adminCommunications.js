@@ -125,6 +125,7 @@ async function handle(input,context) {
   const channels = input.channels || ['in_app','push'];
   if (!Array.isArray(channels) || channels.length===0 || channels.some(channel=>!['in_app','push','sms'].includes(channel)))
     fail('invalid-argument','Select a delivery channel.');
+  if (channels.includes('sms')) fail('failed-precondition','AnyRyde SMS delivery is temporarily unavailable. Use in-app and push messaging.');
   const users = await recipients(input);
   const deliverable = channels.includes('sms') ? users.filter(user=>user.phone) : users;
   const sms = channels.includes('sms') ? await estimateSms('AnyRyde Operations: '+input.body.trim(),deliverable.length) :
