@@ -26,6 +26,48 @@ import {
 
 const projectId = 'demo-anyryde-ar02';
 let services;
+
+// Quotes are read-only, so a stalled SDK call is raced by a direct request after 3 s.
+async function hedgedSend(fn, auth, call, payload) {
+  if (payload?.operation !== 'quote') return (await call(payload)).data;
+  const began = Date.now();
+  const sdk = httpsCallable(fn, 'standardRide', { timeout: 6000 })(payload).then((r) => r.data);
+  const backup = new Promise((resolve, reject) => {
+    setTimeout(async () => {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        const response = await fetch(fn._url('standardRide'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (await auth.currentUser.getIdToken()) },
+          body: JSON.stringify({ data: payload }),
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timer));
+        const body = await response.json().catch(() => null);
+        if (!response.ok || body?.error)
+          throw Object.assign(Error(body?.error?.message || 'Estimate failed.'),
+            { code: 'functions/' + String(body?.error?.status || 'internal').toLowerCase().replace(/_/g, '-') });
+        resolve(body.result ?? body.data);
+      } catch (error) { reject(error); }
+    }, 1500);
+  });
+  backup.catch(() => {});
+  const transient = (e) => ['internal', 'unavailable', 'deadline-exceeded'].includes(String(e.code || '').split('/').pop());
+  try {
+    return await new Promise((resolve, reject) => {
+      let failures = 0;
+      const fail = (e) => { if (!transient(e) || ++failures === 2) reject(e); };
+      sdk.then((v) => { console.log('[quote] sdk ' + (Date.now() - began) + 'ms'); resolve(v); }, fail);
+      backup.then((v) => { console.log('[quote] direct ' + (Date.now() - began) + 'ms'); resolve(v); }, fail);
+    });
+  } catch (error) {
+    console.warn('standardRide quote failed after ' + (Date.now() - began) + 'ms', error.code, error.message);
+    if (!transient(error)) throw error;
+    const reason = String(error.code || 'network').split('/').pop();
+    throw Object.assign(Error('Fare estimate is taking too long. Check your connection and reopen the request. (' +
+      reason + ', ' + Math.round((Date.now() - began) / 1000) + 's)'), { code: error.code });
+  }
+}
 export function standardClient(host) {
   if (services) return services;
   let auth, db, fn;
@@ -65,7 +107,7 @@ export function standardClient(host) {
         name + '@example.test',
         process.env.EXPO_PUBLIC_FIXTURE_PASSWORD || '',
       ),
-    send: async (payload) => (await call(payload)).data,
+    send: (payload) => hedgedSend(fn, auth, call, payload),
     watch: (role, uid, receive, error) => {
       const listen = (q, kind) =>
         onSnapshot(

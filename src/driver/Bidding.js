@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { bucketMiles, createQuoteStore, quoteKey } from './quoteStore';
 import {
   View,
   Modal,
@@ -14,17 +15,22 @@ import { httpsCallable } from 'firebase/functions';
 import * as Location from 'expo-location';
 import { position } from './Dashboard';
 
+const quotes = createQuoteStore();
+const debugLines = [];
+const timeline = [];
+const requested = new Set();
+
 async function pickupPosition() {
   const permission = await Location.getForegroundPermissionsAsync();
   if (permission.status === 'granted') {
-    const recent = await Location.getLastKnownPositionAsync({ maxAge: 60000, requiredAccuracy: 100 });
+    const recent = await Location.getLastKnownPositionAsync({ maxAge: 300000, requiredAccuracy: 200 });
     if (recent) return { latitude: recent.coords.latitude, longitude: recent.coords.longitude };
   }
   let timer;
   try {
     return await Promise.race([
       position(),
-      new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Location timed out')), 12000); }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Location timed out')), 6000); }),
     ]);
   } finally {
     clearTimeout(timer);
@@ -88,79 +94,92 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
       ),
     [d.settings],
   );
-  const token = JSON.stringify([
-    cents,
-    overrides,
-    approach,
-    o.revision || 0,
-    o.id,
-  ]);
   const expired = now >= o.expiresAt;
+  // Pickup distance only counts once: later route/GPS changes matter only if they move by more than 0.5 mi.
+  const baseline = useRef({ miles: null, epoch: 0 });
+  const miles0 = bucketMiles(o.pickupMiles);
+  if (miles0 != null) {
+    if (baseline.current.miles == null) baseline.current.miles = miles0;
+    else if (Math.abs(miles0 - baseline.current.miles) > 0.5) {
+      baseline.current = { miles: miles0, epoch: baseline.current.epoch + 1 };
+    }
+  }
+  const [forced, setForced] = useState(0);
+  const parts = {
+    offerId: o.id, cents, overrides, approach,
+    vehicle: d.profile?.vehicleId || '', route: baseline.current.epoch, forced,
+  };
+  const qk = quoteKey(parts);
+  const previousParts = useRef(null);
+  if (previousParts.current && previousParts.current.key !== qk) {
+    const changed = Object.keys(parts).filter((n) => JSON.stringify(parts[n]) !== JSON.stringify(previousParts.current.parts[n]));
+    const line = new Date().toISOString().slice(14, 23) + ' key changed: ' + changed.join(',');
+    console.log('[quote] ' + line);
+    debugLines.unshift(line);
+    debugLines.length = Math.min(debugLines.length, 5);
+  }
+  previousParts.current = { key: qk, parts };
+  const t0 = useRef(Date.now());
+  const mark = (name) => {
+    const line = name + ' +' + (Date.now() - t0.current) + 'ms';
+    console.log('[quote] ' + o.id + ' ' + line);
+    timeline.push(line);
+    if (timeline.length > 8) timeline.shift();
+  };
+  const routeMarked = useRef(false);
+  if (hasRoute && !routeMarked.current) { routeMarked.current = true; mark('route ready'); }
+  const sendQuote = d.s.local?.send;
+  const latest = useRef({});
+  latest.current = { cents, overrides, approach, sendQuote, id: o.id };
+  const lastCents = useRef(cents);
   useEffect(() => { if (focus && !expired) { show(true); onFocused?.(); } }, [focus, expired, onFocused]);
+  const ready = !expired && (open || !needsApproach);
+  const invalid = needsApproach && approach && (!Number.isFinite(approach.miles) || !Number.isFinite(approach.minutes))
+    ? 'Enter your estimated distance and time to the pickup area.'
+    : !Number.isSafeInteger(cents) || cents < 100 || cents > 100000
+      ? 'Enter a fare from $1.00 to $1,000.00 with up to two decimal places.'
+      : '';
+  // Runs only when the deterministic key changes; the shown estimate is never cleared while refreshing.
   useEffect(() => {
-    let alive = true;
-    Q(null);
+    if (!ready) return;
+    if (invalid) { E(invalid); return; }
     E('');
-    if (
-      expired ||
-      (!open && needsApproach)
-    )
-      return;
-    if (
-      needsApproach &&
-      approach && (
-        !Number.isFinite(approach.miles) ||
-        !Number.isFinite(approach.minutes))
-    ) {
-      E('Enter your estimated distance and time to the pickup area.');
-      return;
+    const hit = quotes.peek(qk);
+    if (hit) { Q({ ...hit.value, key: qk, offerId: o.id }); return; }
+    // Hard block: a key is requested at most once (cleared only if that request failed).
+    if (requested.has(qk)) {
+      console.log('[quote] BLOCKED duplicate key ' + o.id, new Error('duplicate').stack);
+      let attached = true;
+      quotes.load(qk, () => Promise.reject(Error('blocked'))).then((v) => { if (attached) Q({ ...v, key: qk, offerId: o.id }); }).catch(() => {});
+      return () => { attached = false; };
     }
-    if (!Number.isSafeInteger(cents) || cents < 100 || cents > 100000) {
-      E('Enter a fare from $1.00 to $1,000.00 with up to two decimal places.');
-      return;
-    }
-    const giveUp = setTimeout(
-      () => alive && E('Estimate timed out. Reopen the request to retry.'),
-      25000,
-    );
-    const timer = setTimeout(
-      () =>
-        d.s.local
-          .send({
-            operation: 'quote', economicsVersion:2,
-            rideId: o.id,
-            key: key(),
-            cents,
-            overrides,
-            ...(approach ? { approach } : {}),
-          })
-          .then((v) => alive && Q({ ...v, token }))
-          .catch((e) => alive && E(
-            ['deadline-exceeded', 'internal', 'unavailable'].includes(String(e.code || '').split('/').pop())
-              ? 'Fare estimate is taking too long. Reopen this request to retry.'
-              : e.message,
-          ))
-          .finally(() => clearTimeout(giveUp)),
-      250,
-    );
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-      clearTimeout(giveUp);
-    };
-  }, [
-    token,
-    open,
-    expired,
-    d.s.local,
-    cents,
-    o.id,
-    d.economics,
-    overrides,
-    needsApproach,
-    approach,
-  ]);
-  const q = result?.token === token ? result.quote : null;
+    requested.add(qk);
+    let alive = true;
+    let started = false;
+    const typed = lastCents.current !== latest.current.cents;
+    lastCents.current = latest.current.cents;
+    const began = Date.now();
+    const timer = setTimeout(() => {
+      const args = latest.current;
+      mark('request sent');
+      started = true;
+      quotes.load(qk, () => args.sendQuote({
+        operation: 'quote', economicsVersion: 2, rideId: args.id, key: key(), cents: args.cents,
+        overrides: args.overrides, ...(args.approach ? { approach: args.approach } : {}),
+      })).then((v) => {
+        mark('response (' + (Date.now() - began) + 'ms round trip)');
+        if (alive) { E(''); Q({ ...v, key: qk, offerId: args.id }); }
+      }).catch((e) => { requested.delete(qk); if (alive) E(
+        ['deadline-exceeded', 'internal', 'unavailable'].includes(String(e.code || '').split('/').pop()) && !/\(/.test(e.message)
+          ? 'Fare estimate is taking too long. Reopen this request to retry.'
+          : e.message,
+      ); });
+    }, typed ? 700 : 0);
+    const giveUp = setTimeout(() => alive && E('Estimate timed out. Use Recalculate to retry.'), 15000);
+    return () => { alive = false; if (!started) requested.delete(qk); clearTimeout(timer); clearTimeout(giveUp); };
+  }, [qk, ready, invalid, o.id]);
+  const q = result?.offerId === o.id ? result.quote : null;
+  const current = result?.key === qk;
   const c = useColors();
   const pickup = readable(o.pickupArea, 'Pickup area unavailable'),
     destination = readable(o.destinationArea, 'Destination area unavailable');
@@ -176,7 +195,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
         ' min to pickup';
   const submit = async () => {
     if (
-      q &&
+      q && current &&
       (await d.send('bid', o.id, {
         cents,
         expectedRevision: o.revision || 0,
@@ -329,6 +348,9 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                       <>
                         <Row label="Energy" value={prices(q.energyCents)} />
                         <Row label="Wear" value={prices(q.wearCents)} />
+                        {timeline.length > 0 && <Type kind="hint">Timeline: {timeline.join(' | ')}</Type>}
+                        {debugLines.length > 0 && <Type kind="hint">Recalculated: {debugLines.join(' | ')}</Type>}
+                        <Row label="Recalculate" onPress={() => setForced((n) => n + 1)} />
                         <Type kind="hint">
                           {q.efficiency?.toFixed(2) ?? 'Unavailable'} mi/{q.unit} ·{' '}
                           {q.efficiencySource}.{' '}
@@ -381,7 +403,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                 )}
               </ScrollView>
               <Button
-                disabled={!q || expired || d.busy}
+                disabled={!q || !current || expired || d.busy}
                 title={
                   (d.busy && d.pending?.rideId === o.id && d.pending?.operation === 'bid'
                     ? 'Submitting bid…'

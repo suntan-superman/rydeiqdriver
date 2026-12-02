@@ -64,13 +64,14 @@ export function useDriver(s, uid) {
   const settlements = usePersonalRecords(s,'settlements',uid,generation);
   const [issues, setIssues] = useState({});
   const lock = useRef(false),
+    offersFor = useRef(''),
     pendingRef = useRef(null),
     appKey = 'ar05:' + uid,
     local = application?.simulationEnabled ? s.local : null;
   useEffect(() => {
     let alive = true;
     s.application()
-      .then((v) => { if(alive){ A(v);setIssues(i=>({...i,application:''})); } })
+      .then((v) => { if(alive){ A(previous => JSON.stringify(previous) === JSON.stringify(v) ? previous : v);setIssues(i=>({...i,application:''})); } })
       .catch((e) => alive && setIssues(i=>({...i,application:e.message})));
     return () => {
       alive = false;
@@ -136,7 +137,9 @@ export function useDriver(s, uid) {
     return () => subs.forEach((stop) => stop());
   }, [local, uid, generation]);
   useEffect(() => {
-    O([]);
+    const identity = [uid, local ? 1 : 0, profile?.online ? 1 : 0, profile?.eligible ? 1 : 0].join();
+    // Foreground refreshes bump `generation`; keep the visible offers (and open request cards) while resubscribing.
+    if (offersFor.current !== identity) { O([]); offersFor.current = identity; }
     if (local && profile?.online && profile?.eligible)
       return onSnapshot(
         collection(local.db, 'driverDiscovery', uid, 'offers'),

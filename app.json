@@ -5,7 +5,7 @@
     "scheme": "rydeiq-driver",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/app-icon-detailed.png",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "runtimeVersion": {
@@ -14,7 +14,7 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#10B981"
+      "backgroundColor": "#0C1A1A"
     },
     "assetBundlePatterns": [
       "**/*"
@@ -48,7 +48,8 @@
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#10B981"
+        "monochromeImage": "./assets/adaptive-icon-monochrome.png",
+        "backgroundColor": "#0C1A1A"
       },
       "package": "com.rydeiq.driver",
       "versionCode": 1,
