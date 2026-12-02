@@ -31,6 +31,28 @@ async function api(method, path, params, idempotencyKey, account) {
   if (!response.ok) fail('failed-precondition',data.error?.message || 'Stripe test request failed.');
   return data;
 }
+async function createConnectedAccount(uid, email) {
+  const response = await fetch('https://api.stripe.com/v2/core/accounts', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + secret(),
+      'Stripe-Version': '2026-11-18.endive',
+      'Idempotency-Key': 'anyryde-driver-v2-' + uid,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      contact_email: email,
+      display_name: 'AnyRyde Driver',
+      identity: {country: 'us', entity_type: 'individual'},
+      configuration: {merchant: {capabilities: {card_payments: {requested: true}}}},
+      defaults: {responsibilities: {fees_collector: 'application', losses_collector: 'application'}},
+      dashboard: 'express', metadata: {anyryde_uid: uid},
+    }),
+  });
+  const value = await response.json();
+  if (!response.ok) fail('failed-precondition', value.error?.message || 'Stripe test onboarding failed.');
+  return value;
+}
 async function customer(uid, email) {
   const ref = root().collection('stripeTestCustomers').doc(uid);
   const saved = await ref.get();
@@ -43,8 +65,7 @@ async function driverAccount(uid, email) {
   const ref = root().collection('stripeTestDrivers').doc(uid);
   const saved = await ref.get();
   if (saved.exists) return saved.get('accountId');
-  const value = await api('POST','accounts',{type:'express',country:'US',email,
-    capabilities:{transfers:{requested:true}},metadata:{anyryde_uid:uid}},'anyryde-driver-'+uid);
+  const value = await createConnectedAccount(uid,email);
   await ref.set({accountId:value.id,mode:'test',createdAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
   return value.id;
 }
