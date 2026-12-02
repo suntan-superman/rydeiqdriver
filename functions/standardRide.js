@@ -1,7 +1,9 @@
+const fees = require('./feePolicy');
 const { testWorkspace, currentDriver } = require('./testWorkspace');
 const functions = require('firebase-functions');
 const { FieldValue } = require('firebase-admin/firestore');
 const { createHash } = require('node:crypto');
+const localFuel = require('./localFuel');
 const fail = (code, message) => {
   throw new functions.https.HttpsError(code, message);
 };
@@ -15,50 +17,40 @@ function id(value) {
     fail('invalid-argument', 'Invalid identifier');
   return value;
 }
-function quote(cents, route, vehicle, overrides = {}) {
+function quote(cents, route, vehicle, overrides = {}, fee = null) {
   if (!Number.isSafeInteger(cents))
     fail('invalid-argument', 'Bid must be integer cents');
   number(
     cents,
     'Bid outside simulation limits',
-    route.minBidCents ?? 100,
+    fee?.minimum ?? route.minBidCents ?? 100,
     route.maxBidCents ?? 100000
   );
   number(route.tripMinutes,'Invalid passenger duration',1,1440);
-  number(vehicle.pickupMinutes,'Invalid approach duration',0,1440);
-  const miles = number(route.passengerMiles,'Invalid passenger miles',0.01,500) + number(vehicle.pickupMiles,'Invalid approach miles',0,500);
+  if(vehicle.pickupMinutes!=null) number(vehicle.pickupMinutes,'Invalid approach duration',0,1440);
+  const miles = vehicle.pickupMiles==null ? null : number(route.passengerMiles,'Invalid passenger miles',0.01,500) + number(vehicle.pickupMiles,'Invalid approach miles',0,500);
   const electric = vehicle.powertrain === 'electric';
-  const efficiency = number(
-    overrides.efficiency ?? vehicle.efficiency ?? (electric ? 3 : 25),
-    'Invalid miles per energy unit',
-    0.01,
-    500
-  );
-  const stalePrice =
-    Number.isFinite(vehicle.priceAsOfMs) &&
-    Date.now() - vehicle.priceAsOfMs > 7 * 86400000;
-  const currentPrice = stalePrice && !vehicle.priceSource ? undefined : vehicle.price;
-  const price = number(
-    overrides.price ?? currentPrice ?? (electric ? 0.3 : 3.45),
-    'Invalid energy price',
-    0,
-    100
-  );
-  const energy = Math.round((miles / efficiency) * price * 100);
-  const wear = Math.round(
+  const effectiveEfficiency = overrides.efficiency ?? vehicle.efficiency;
+  const efficiency = effectiveEfficiency == null ? null : number(effectiveEfficiency,'Invalid efficiency',0.01,500);
+  const currentPrice = Number.isFinite(vehicle.priceAsOfMs) && Date.now()-vehicle.priceAsOfMs>7*86400000 ? null : vehicle.price;
+  const energyRate = overrides.price ?? currentPrice;
+  const price = energyRate == null ? null : number(energyRate,'Invalid energy price',0,100);
+  const energy = miles===null || vehicle.plugInHybrid || efficiency===null || price===null ? null : Math.round((miles / efficiency) * price * 100);
+  const wear = miles===null ? null : Math.round(
     miles * number(overrides.wearCentsPerMile ?? vehicle.wearCentsPerMile ?? 20, 'Invalid wear', 0, 500)
   );
-  const deduction = Math.round((cents * 15) / 100);
-  const minutes = number(
+  const deduction = fee?.fee ?? Math.round((cents * 15) / 100);
+  const minutes = vehicle.pickupMinutes==null ? null : number(
     route.tripMinutes + vehicle.pickupMinutes,
     'Invalid trip duration',
     1,
     2880
   );
-  const net = cents - deduction - energy - wear;
+  const net = energy===null ? null : cents - deduction - energy - wear;
   return {
     currency: 'USD',
-    policy: 'simulation-v1',
+    policy: fee?.version ?? 'simulation-v1',
+    ...(fee ? {fee} : {}),
     driverFareCents: cents,
     riderFeeCents: 0,
     additionalChargesCents: 0,
@@ -66,31 +58,24 @@ function quote(cents, route, vehicle, overrides = {}) {
     deductionCents: deduction,
     payoutCents: cents - deduction,
     energyCents: energy,
-    approachExpenseCents: Math.round((energy+wear)*vehicle.pickupMiles/miles),
-    passengerExpenseCents: energy+wear-Math.round((energy+wear)*vehicle.pickupMiles/miles),
+    approachExpenseCents: energy===null ? null : Math.round((energy+wear)*vehicle.pickupMiles/miles),
+    passengerExpenseCents: energy===null ? null : energy+wear-Math.round((energy+wear)*vehicle.pickupMiles/miles),
     priceAsOfMs: overrides.price==null?(vehicle.priceAsOfMs??null):null,
     wearCents: wear,
     estimatedNetCents: net,
-    estimatedHourlyCents: Math.round((net * 60) / minutes),
+    estimatedHourlyCents: minutes===null || net===null ? null : Math.round((net * 60) / minutes),
     miles,
     minutes,
     efficiency,
     price,
     unit: electric ? 'kWh' : 'gallon',
-    efficiencySource:
-      overrides.efficiency != null
-        ? 'manual'
-        : vehicle.efficiency != null
-          ? (vehicle.efficiencySource || 'vehicle')
-          : 'fallback',
-    priceSource:
-      overrides.price != null
-        ? 'manual'
-        : currentPrice != null
-          ? (vehicle.priceSource ? vehicle.priceSource+(stalePrice?' · stale':'') : 'vehicle assumption')
-          : stalePrice
-            ? 'stale price; fallback'
-            : 'fallback',
+    efficiencySource: overrides.efficiency!=null?'manual':vehicle.efficiencySource||'Vehicle profile',
+    priceSource: overrides.price!=null?'manual':vehicle.priceSource||'Vehicle profile',
+    fuelGrade:vehicle.grade||'unknown', vehicleId:vehicle.vehicleId||null,
+    priceStatus:overrides.price!=null?'manual':vehicle.priceStatus||'unknown',
+    priceRetrievedAt:overrides.price!=null?null:vehicle.priceRetrievedAt||null,
+    wearCentsPerMile:overrides.wearCentsPerMile??vehicle.wearCentsPerMile??20,
+    pickupMinutes:vehicle.pickupMinutes,passengerMinutes:route.tripMinutes,
     epaId:vehicle.epaId||null,
     pickupMiles: vehicle.pickupMiles,
     passengerMiles: route.passengerMiles,
@@ -109,18 +94,15 @@ function pickupArea(address) {
   return 'Pickup area unavailable';
 }
 function approach(vehicle) {
-  if (Number.isFinite(vehicle.pickupMiles) && Number.isFinite(vehicle.pickupMinutes))
-    return {pickupMiles:vehicle.pickupMiles,pickupMinutes:vehicle.pickupMinutes,approachSource:'Driver profile fallback'};
   return {approachSource:'Driver pickup estimate required'};
 }
 function dispatchVerified(profile,application){
   if(profile.get('eligible')!==true || !profile.get('vehicleId'))return false;
   const status=application.get('webApplication.status')||application.get('status');
-  if (profile.get('existingAccount')) return true; // currentDriver checks the canonical record inside the transaction.
+  if (profile.get('existingAccount')) return !profile.get('retiredVehicle'); // currentDriver checks the canonical record inside the transaction.
   if (process.env.GCLOUD_PROJECT === 'ryde-9d4bf' && !['approved','active'].includes(status)) return false;
   if(['suspended','rejected'].includes(status))return false;
-  const today=new Date().toISOString().slice(0,10);
-  return ['licenseExpiry','insuranceExpiry'].every(k=>{const date=application.get('webApplication.fields.'+k);return date==null || (typeof date==='string' && /^\d{4}-\d{2}-\d{2}$/.test(date)&&date>=today)});
+  return require('./accountCoverage').allowed(profile.data(),application.get('webApplication.fields'));
 }
 async function operate(input, context) {
   if (!context.auth) fail('unauthenticated', 'Sign in first');
@@ -150,6 +132,18 @@ async function operate(input, context) {
   const fingerprint = createHash('sha256')
     .update(JSON.stringify(input))
     .digest('hex');
+  let localPrices = null;
+  if (['quote', 'bid'].includes(operation)) {
+    try {
+      const point = (await ref.get()).get('pickupPoint');
+      localPrices = await Promise.race([
+        localFuel.getLocalFuelPrices(point),
+        new Promise((resolve) => setTimeout(() => resolve(null), 15000)),
+      ]);
+    } catch {
+      localPrices = null;
+    }
+  }
   return db.runTransaction(async (tx) => {
     if (!local && !fixtureRole && (await tx.get(db.doc('members/' + uid))).get('role') !== role)
       fail('permission-denied', 'Simulation access has changed.');
@@ -216,6 +210,17 @@ async function operate(input, context) {
         number(pickupPoint.latitude, 'Invalid pickup latitude', -90, 90);
         number(pickupPoint.longitude, 'Invalid pickup longitude', -180, 180);
       }
+      const dropoffPoint = input.dropoffPoint;
+      if (dropoffPoint) {
+        number(dropoffPoint.latitude, 'Invalid destination latitude', -90, 90);
+        number(dropoffPoint.longitude, 'Invalid destination longitude', -180, 180);
+      }
+      const { booking, passenger, saveGuest } = await require('./passengerManagement').selected(input.passenger, context.auth, tx);
+      if (input.pickupConfirmation && input.pickupConfirmation.confirmed !== true)
+        fail('failed-precondition', 'Confirm the pickup location and passenger before requesting offers.');
+      const confirmation = input.pickupConfirmation ? { confirmed: true, distanceFeet: Number.isFinite(input.pickupConfirmation.distanceFeet)
+        ? number(input.pickupConfirmation.distanceFeet, 'Invalid pickup distance', 0, 1000000) : null,
+        manual: input.pickupConfirmation.manual === true } : { confirmed: false, legacy: true };
       const available = [];
       for (const d of drivers.docs) {
         if (d.id === uid || !d.get('vehicleId') || (d.get('verifiedPassengerSeats')??1)<passengerCount) continue;
@@ -236,7 +241,7 @@ async function operate(input, context) {
       for (const d of available) {
         if (d.id !== uid)
           tx.set(d.ref.collection('offers').doc(rideId), {
-            rideId, passengerCount, pickupArea:pickupLabel?'Pickup near '+pickupLabel:pickupArea(pickup),destinationArea:destinationLabel?'Destination near '+destinationLabel:pickupArea(dropoff).replace(/^Pickup/, 'Destination'),
+            rideId, passengerCount, bookedForOther: passenger.kind !== 'self', pickupArea:pickupLabel?'Pickup near '+pickupLabel:pickupArea(pickup),destinationArea:destinationLabel?'Destination near '+destinationLabel:pickupArea(dropoff).replace(/^Pickup/, 'Destination'),
             passengerMiles,
             tripMinutes,
             expiresAt,
@@ -244,15 +249,23 @@ async function operate(input, context) {
           });
       }
       tx.create(riderClaim,{rideId});
+      if (saveGuest) {
+        const saved = require('firebase-admin').firestore().collection('accountPassengers').doc(uid).collection('entries').doc();
+        const { kind, ...details } = passenger;
+        tx.create(saved, { ...details, updatedAt: FieldValue.serverTimestamp() });
+      }
       tx.create(ref, {
         riderId: uid,
+        booking, passenger, bookingContact: booking.phone, financiallyResponsibleUid: uid,
+        pickupConfirmation: confirmation,
         ...(pickupPoint ? {pickupPoint:{latitude:pickupPoint.latitude,longitude:pickupPoint.longitude}} : {}),
+        ...(dropoffPoint ? {dropoffPoint:{latitude:dropoffPoint.latitude,longitude:dropoffPoint.longitude}} : {}),
         pickup,
         dropoff,
         passengerMiles,
         tripMinutes,
         passengerCount,
-        serviceType: 'standard',
+        market:'Bakersfield',simulated:true,serviceType: 'standard',
         status: 'bidding',
         version: 1,
         invitedDrivers: available.map((d) => d.id),
@@ -311,44 +324,40 @@ async function operate(input, context) {
           });
           update({ bids });
         } else {
-          const [economics,fuel]=await Promise.all([tx.get(db.doc('vehicleEconomics/'+uid)),tx.get(require('firebase-admin').firestore().doc('vehicleEconomicsCache/californiaFuel'))]);
-          const matched=economics.get('vehicleId')===profile.get('vehicleId') && economics.get('vehicleLabel')===(profile.get('publicVehicleLabel')||'');
-          const vehicle = require('./vehicleEconomics').automatic({...profile.data(),...offer.data(),powertrain:profile.get('powertrain')||(matched?economics.get('fuel'):'')},matched?economics.get('selection'):null,fuel.get('prices')||{});
+          const root=require('firebase-admin').firestore(), vehicleId=profile.get('vehicleId');
+          const [economics,fuel,preference,fleetCar]=await Promise.all([tx.get(db.doc('vehicleEconomics/'+uid)),tx.get(root.doc('vehicleEconomicsCache/californiaFuel')),tx.get(root.doc('accountPreferences/'+uid)),
+            vehicleId?tx.get(root.doc('accountFleet/'+uid+'/vehicles/'+vehicleId)):Promise.resolve(null)]);
+          const matched=economics.get('vehicleId')===vehicleId && economics.get('vehicleLabel')===(profile.get('publicVehicleLabel')||'');
+          const fleetSelection=fleetCar?.exists && fleetCar.get('label')===(profile.get('publicVehicleLabel')||'') ? fleetCar.get('selection') : null;
+          const selection=(matched&&economics.get('selection'))||fleetSelection||null;
+          const preferred=Number(preference.get('driver.efficiency'));
+          const manualEfficiency=preferred>=5&&preferred<=150?preferred:(matched?economics.get('manualEfficiency'):null);
+          const vehicle = require('./vehicleEconomics').automatic({...profile.data(),...offer.data(),powertrain:profile.get('powertrain')||(matched?economics.get('fuel'):''),manualEfficiency},selection,localFuel.mergePrices(fuel.get('prices')||{},localPrices));
 
-          if (!Number.isFinite(vehicle.pickupMiles) || !Number.isFinite(vehicle.pickupMinutes)) {
-            if (!input.approach) fail('failed-precondition', 'Enter a pickup distance and time before reviewing this bid.');
-            vehicle.pickupMiles = input.approach.miles;
-            vehicle.pickupMinutes = input.approach.minutes;
-            vehicle.approachSource = 'Driver estimate';
+          if (!Number.isFinite(offer.get('pickupMiles')) || !Number.isFinite(offer.get('pickupMinutes')) || offer.get('approachSource')==='Driver profile fallback') {
+            vehicle.pickupMiles = input.approach ? number(input.approach.miles,'Invalid approach miles',0,500) : null;
+            vehicle.pickupMinutes = input.approach ? number(input.approach.minutes,'Invalid approach minutes',0,1440) : null;
+            vehicle.approachSource = input.approach ? 'Driver estimate' : 'Approach unavailable';
           }
-          number(
-            vehicle.pickupMiles,
-            'Missing estimated approach distance',
-            0,
-            500
-          );
-          number(
-            vehicle.pickupMinutes,
-            'Missing estimated approach time',
-            0,
-            1440
-          );
-          result.quote = quote(input.cents, ride, vehicle, input.overrides);
-          if (
-            operation === 'bid' &&
-            input.confirmEstimate &&
-            input.confirmEstimate !==
-              createHash('sha256')
-                .update(JSON.stringify(result.quote))
-                .digest('hex')
-          )
-            fail(
-              'failed-precondition',
-              'Estimate changed; review a fresh quote'
-            );
+          const now = Date.now();
+          const [policy,activity] = await Promise.all([fees.active(tx,db), fees.qualification(tx,db,uid,now)]);
+          const fee = fees.calculate(policy,'standard',input.cents,activity,now);
+          result.quote = quote(input.cents, ride, vehicle, input.overrides, fee);
+          if(result.quote.estimatedNetCents===null && input.economicsVersion!==2) fail('failed-precondition','Update the driver app to review a partial expense estimate.');
           result.estimateId = createHash('sha256')
-            .update(JSON.stringify(result.quote))
+            .update(JSON.stringify([uid,rideId,offer.get('revision')||0,ride.expiresAt,result.quote]))
             .digest('hex');
+          result.quote.qualificationAsOf = now;
+          result.quote.expiresAt = ride.expiresAt;
+          const previewRef=outcome(uid).collection('previews').doc('current');
+          if(operation==='quote'){
+            tx.set(previewRef,{token:result.estimateId,expiresAt:ride.expiresAt,asOf:now});
+          }else{
+            const preview=await tx.get(previewRef);
+            if(!preview.exists || input.confirmEstimate!==result.estimateId || preview.get('token')!==result.estimateId || now>=preview.get('expiresAt'))
+              fail('failed-precondition','Review a fresh estimate and confirm the current fee before submitting.');
+            result.quote.qualificationAsOf=preview.get('asOf');
+          }
           if (
             operation === 'bid' &&
             ((input.expectedRevision!==undefined && input.expectedRevision!==(offer.get('revision')||0)) || (bids[uid] && input.expectedRevision===undefined))
@@ -358,6 +367,8 @@ async function operate(input, context) {
               'Review the current bid before changing it'
             );
           if (operation === 'bid') {
+            const revision=(offer.get('revision')||0)+1;
+            tx.create(outcome(uid).collection('revisions').doc(String(revision)),{revision,estimate:result.quote,createdAt:FieldValue.serverTimestamp()});
             tx.set(outcome(uid),{rideId,state:bids[uid]?'Revised':'Submitted',expiresAt:ride.expiresAt,cents:input.cents,estimate:result.quote,updatedAt:FieldValue.serverTimestamp()});
             tx.update(driver.collection('offers').doc(rideId), {
               submittedCents: input.cents,
@@ -375,6 +386,7 @@ async function operate(input, context) {
               payoutCents,
             } = result.quote;
             bids[uid] = {
+              vehicleGeneration: profile.get('vehicleGeneration')||0,
               driverId: uid,
               pickupMinutes: vehicle.pickupMinutes,
               vehicleLabel: profile.get('publicVehicleLabel')||null,
@@ -382,6 +394,7 @@ async function operate(input, context) {
               photo: profile.get('publicPhotoUrl')||null,
               rating: profile.get('verifiedRating')??null,
               quote: {
+                feeVersion: fee.version, serviceCategory: fee.category,
                 driverFareCents,
                 riderFeeCents,
                 additionalChargesCents,
@@ -393,7 +406,7 @@ async function operate(input, context) {
               },
               revision: (offer.get('revision') || bids[uid]?.revision || 0) + 1,
             };
-            update({ bids });
+            update({ bids, firstBidAt:ride.firstBidAt||FieldValue.serverTimestamp(), bidCount:(ride.bidCount||0)+1 });
           }
         }
       } else if (operation === 'accept') {
@@ -408,6 +421,7 @@ async function operate(input, context) {
         )
           fail('failed-precondition', 'Offer changed or closed');
         const winnerProfile = await eligibleDriver(winner);
+        if((bid.vehicleGeneration||0)!==(winnerProfile.get('vehicleGeneration')||0)) fail('failed-precondition','Driver vehicle changed. Request a revised offer.');
         const selectedMethod=input.paymentMethod??ride.paymentMethod;
         const wallet=await tx.get(db.doc('paymentPreferences/'+uid));
         if(selectedMethod!=='sim-declined'&&wallet.get('methods')&&!wallet.get('methods').includes(selectedMethod))fail('failed-precondition','Select a currently saved payment method');
@@ -431,6 +445,7 @@ async function operate(input, context) {
           paymentMethod:selectedMethod,
           driverId: winner,
           acceptedBid: bid,
+          awardedAt: FieldValue.serverTimestamp(),
           status: 'awarded',
           paymentState: 'simulated_authorized',
         });
@@ -462,6 +477,7 @@ async function operate(input, context) {
           tx.delete(db.doc('standardActiveDrivers/' + ride.driverId));
         update({
           status: operation === 'expire' ? 'expired' : 'cancelled',
+          closedAt:FieldValue.serverTimestamp(),
           cancellationRole:operation==='expire'?null:owner?'rider':'driver',
           paymentState: 'void',
         });
@@ -491,6 +507,7 @@ async function operate(input, context) {
             fail('failed-precondition', 'Invalid transition');
           const acceptedEstimate=next==='completed'?(await tx.get(outcome(uid))).get('estimate'):null;
           const changes = { status: next };
+          if(next==='completed') changes.completedAt=FieldValue.serverTimestamp();
           if(next==='en_route')changes.enRouteAt=FieldValue.serverTimestamp();
           if (next === 'completed') {
             changes.paymentState = 'simulated_captured';
@@ -498,6 +515,9 @@ async function operate(input, context) {
             tx.delete(db.doc('standardActiveDrivers/' + uid));
             const fare = ride.acceptedBid.quote;
             const deduction = fare.deductionCents;
+            if(acceptedEstimate?.fee) tx.create(profileRef.collection('qualification').doc(rideId),{
+              at:FieldValue.serverTimestamp(),simulated:true,eligible:true,category:'standard',gross:fare.driverFareCents
+            });
             tx.create(db.collection('payments').doc(rideId), {
               rideId,
               riderId: ride.riderId,

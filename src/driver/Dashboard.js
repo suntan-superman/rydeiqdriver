@@ -23,7 +23,7 @@ import { startBackgroundLocation, stopBackgroundLocation } from './backgroundLoc
 const stages = {
   awarded: ['Proceed to pickup', 'en_route'],
   en_route: ['Arrived at pickup', 'arrived'],
-  arrived: ['Passenger picked up', 'in_progress'],
+  arrived: ['Confirm passenger picked up', 'in_progress'],
   in_progress: ['Complete ride', 'completed'],
 };
 const labels = {
@@ -534,8 +534,16 @@ export function Home({ data: d, navigate }) {
               <Card><View style={{flexDirection:'row',alignItems:'center',gap:12}}>
                 {rider?.photo && <Image source={{uri:rider.photo}} accessibilityLabel="Rider photo"
                   style={{width:52,height:52,borderRadius:26}} />}
-                <Type kind="heading">{rider?.name || 'Your rider'}</Type>
-              </View></Card>
+                <Type kind="heading">{rider?.name || 'Your passenger'}</Type>
+              </View>
+                {rider?.bookedForOther && <Type kind="hint">Booked by {rider.bookingName || 'another account holder'}</Type>}
+                {!!rider?.instructions && <Type>Pickup instructions: {rider.instructions}</Type>}
+                {!!rider?.phone && <Button secondary title="Call passenger" onPress={() =>
+                  Linking.openURL('tel:' + rider.phone).catch(e => d.M(e.message))} />}
+                {!!rider?.bookingPhone && <Button secondary title="Call booking holder" onPress={() =>
+                  Linking.openURL('tel:' + rider.bookingPhone).catch(e => d.M(e.message))} />}
+                {!rider?.phone && rider?.bookedForOther && <Type kind="hint">No passenger phone provided.</Type>}
+              </Card>
               {trip.location?.observedAt && (
                 <Type kind="hint">
                   Location last shared at{' '}

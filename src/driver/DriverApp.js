@@ -47,6 +47,7 @@ function IncomingRequest({ data: d, navigation }) {
     <Text style={{ color: c.muted, fontSize: 14 }}>{Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')} remaining</Text>
     <Text style={{ color: c.ink, fontSize: 15 }}>Pickup: {readable(offer.pickupArea, 'Area unavailable')}</Text>
     <Text style={{ color: c.ink, fontSize: 15 }}>Destination: {readable(offer.destinationArea, 'Area unavailable')}</Text>
+    {offer.bookedForOther && <Text style={{ color: c.muted, fontSize: 13 }}>Booked for another passenger</Text>}
     {Number.isFinite(offer.pickupMiles) && Number.isFinite(offer.pickupMinutes) &&
       <Text style={{ color: c.muted, fontSize: 13 }}>{offer.pickupMiles} mi · {offer.pickupMinutes} min to pickup</Text>}
     <Text style={{ color: c.muted, fontSize: 13 }}>{offer.passengerMiles} mi · {offer.tripMinutes} min trip · {offer.passengerCount || 1} passenger(s)</Text>

@@ -209,6 +209,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
   return (
     <Card>
       <Type kind="heading">{pickup}</Type>
+      {o.bookedForOther && <Type kind="hint">Booked for another passenger</Type>}
       <Type>{destination}</Type>
       <Type kind="hint">
         {route} · {o.passengerMiles} mi / {o.tripMinutes} min trip
@@ -261,6 +262,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                 contentContainerStyle={{ gap: 8, paddingBottom: 16 }}
               >
                 <Type kind="heading">{pickup}</Type>
+                {o.bookedForOther && <Type kind="hint">Booked for another passenger</Type>}
                 <Type>{destination}</Type>
                 <Type kind="hint">
                   {route} · {o.passengerMiles} mi · {o.tripMinutes} min passenger trip

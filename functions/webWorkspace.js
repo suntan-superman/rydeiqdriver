@@ -130,11 +130,45 @@ async function handle(
   const { op, role, fields = {}, step = 0, revision = 0, area, id, decision, reason } = input || {};
   if (!context.auth) fail('unauthenticated', 'Sign in first.');
   const uid = context.auth.uid;
+  if (['passengerList','passengerSave','passengerRemove','pickupPolicy'].includes(op))
+    return require('./passengerManagement').handle(input, context.auth);
   if (op === 'personalRecords') return require('./mobilePersonal').personalRequest(input,context.auth);
   const workspace = await testWorkspace(context.auth, false);
+  if (op === 'rideParticipant') {
+    if (!['rider', 'driver'].includes(role) || typeof input.rideId !== 'string' ||
+        !/^[\w-]{1,128}$/.test(input.rideId)) fail('invalid-argument', 'Invalid ride participant request.');
+    const ride = await workspace.db.doc('rideRequests/' + input.rideId).get();
+    if (!ride.exists || !ride.get('driverId') ||
+        (role === 'rider' ? ride.get('riderId') : ride.get('driverId')) !== uid)
+      fail('permission-denied', 'This ride is unavailable.');
+    if (role === 'driver' && ride.get('passenger')) {
+      const passenger = ride.get('passenger');
+      const booking = ride.get('booking') || {};
+      return { name: passenger.name || 'Passenger',
+        photo: passenger.photo ? 'data:image/jpeg;base64,' + passenger.photo : null,
+        instructions: passenger.instructions || '', phone: passenger.phone || '',
+        bookingName: booking.name || 'Booking account', bookingPhone: booking.phone || '',
+        bookedForOther: passenger.kind !== 'self' };
+    }
+    const other = role === 'rider' ? ride.get('driverId') : ride.get('riderId');
+    const [portrait, preferences, profile] = await Promise.all([
+      admin.firestore().doc('accountPortraits/' + other).get(),
+      admin.firestore().doc('accountPreferences/' + other).get(),
+      admin.firestore().doc((role === 'rider' ? 'driverApplications/' : 'users/') + other).get(),
+    ]);
+    const image = portrait.get('image');
+    return {
+      name: preferences.get('displayName') || profile.get('webApplication.fields.name') ||
+        profile.get('name') || null,
+      photo: typeof image === 'string' && image.length <= 180000
+        ? 'data:image/jpeg;base64,' + image : null,
+    };
+  }
   if (op === 'driverPresence') return require('./operationsPresence').handle(input, context, workspace);
   if (op === 'notificationToken') return require('./notificationDelivery').register(input, context, workspace);
-  if (['operations','operationsFile','operationsDecision','operationsRideHistory','operationsLiveDetail'].includes(op)) return require('./adminOperations').handle(input, context, workspace);
+  if (typeof op==='string' && op.startsWith('account')) return require('./accountManagement').manage(input,context.auth,workspace);
+  if (['feeRead','feeDraft','feePublish','feeAdjustment','feeDriver','feeRide','pilotMetrics','driverFeeProgress'].includes(op)) return require('./feeOperations').handle(input,context.auth,workspace);
+  if (['operations','operationsFile','operationsDecision','operationsRideHistory','operationsLiveDetail','operationsVehicleOptions','operationsVehicleSwitch','operationsPickupPolicy'].includes(op)) return require('./adminOperations').handle(input, context, workspace);
   const { profileDb: db, db: rideDb, local, role: testRole, fixtureRole } = workspace;
   if (op === 'access') {
     const accountAdmin = !local && !fixtureRole && await isAccountAdmin(context.auth);
@@ -297,9 +331,17 @@ async function handle(
     }
   }
   const vehicleFields=unpack(vehicleRecord).fields;
+  const fleetId=trusted?.get('vehicleId');
+  if(fleetId){
+    const car=await db.doc('accountFleet/'+uid+'/vehicles/'+fleetId).get();
+    if(car.exists)Object.assign(vehicleFields,car.get('fields'),{fleetEpaId:car.get('selection.id')||null});
+  }
   if(op==='economics'){
     if(role!=='driver'||(!profile.exists&&!secondary.exists))fail('permission-denied','A linked driver profile is required.');
-    return require('./vehicleEconomics').driverEconomics(workspace,uid,vehicleFields,input.epaId);
+    const manual = input.manualMpg === undefined ? undefined : input.manualMpg === null ? null : Number(input.manualMpg);
+    const economics = await require('./vehicleEconomics').driverEconomics(workspace,uid,vehicleFields,input.epaId,manual);
+    if(input.economicsVersion!==2 && (economics.price==null || economics.efficiency==null)) fail('failed-precondition','Update the driver app to display unavailable vehicle data.');
+    return economics;
   }
   if (op === 'load') {
     const result=unpack(record);
@@ -307,6 +349,9 @@ async function handle(
     result.fields.name ||= context.auth.token.name || '';
     const preferences=record.preferences || {};
     result.savedSettings=Object.fromEntries(['home','work','updates','notices','efficiency','price','wearCentsPerMile'].filter(k=>['string','number','boolean'].includes(typeof preferences[k])).map(k=>[k,preferences[k]]));
+    const prefs=await db.doc('accountPreferences/'+uid).get();
+    result.displayName=prefs.get('displayName')||'';
+    result.savedSettings={...result.savedSettings,...prefs.get(role)};
     result.simulationEnabled = local || testRole === role;
     if(role==='driver'){
       const vehicle={...vehicleRecord.vehicle,...vehicleRecord.vehicle_info,...vehicleRecord.vehicleInfo};
@@ -315,16 +360,33 @@ async function handle(
 
       const docs={...record.document_upload,...record.documents};
       const outstanding=[];
+      const testVehicleOverride=trusted.get('testVehicleOverride.vehicleId')===trusted.get('vehicleId');
       if(!['approved','active'].includes(result.status))outstanding.push('Application approval');
       if(!trusted.get('vehicleId'))outstanding.push('Verified dispatch vehicle');
       if(trusted.get('eligible')!==true)outstanding.push('Dispatch eligibility confirmation');
       for(const [label,field,matcher] of [['License','licenseExpiry',/license/i],['Insurance','insuranceExpiry',/insurance/i]]){
+        if(testVehicleOverride&&label==='Insurance')continue;
         const expiry=result.fields[field];
         if(expiry && String(expiry).slice(0,10)<new Date().toISOString().slice(0,10))outstanding.push(label+' renewal');
         if(!expiry&&!Object.entries(docs).some(([k,v])=>matcher.test(k)&&v?.verified===true))outstanding.push(label+' verification not recorded');
       }
-      if(result.fields.registrationExpiry && result.fields.registrationExpiry < new Date().toISOString().slice(0,10))outstanding.push('Registration renewal');
+      if(!testVehicleOverride&&result.fields.registrationExpiry && result.fields.registrationExpiry < new Date().toISOString().slice(0,10))outstanding.push('Registration renewal');
+      const {coverage}=require('./accountCoverage');
+      for(const [type,label] of [['license','License'],['insurance','Insurance'],['registration','Registration'],['inspection','Inspection']]){
+        if(testVehicleOverride&&type!=='license')continue;
+        const state=coverage(trusted.data()||{},result.fields,type);
+        if(state.status==='approved'){
+          for(let n=outstanding.length-1;n>=0;n--)if(outstanding[n].startsWith(label+' '))outstanding.splice(n,1);
+        }else if(['revoked','missing','expired','invalid'].includes(state.status)&&!outstanding.includes(label+' renewal'))outstanding.push(label+' '+state.status);
+      }
+      if(trusted.get('retiredVehicle'))outstanding.push('Select an active approved vehicle');
       result.outstanding=outstanding;
+      const reviews=await db.collection('accountReviews').where('uid','==',uid).get();
+      result.accountReviews=reviews.docs.map(d=>({type:d.get('type')||'vehicle',status:d.get('status'),reason:d.get('reason')||'',submitted:d.get('submitted')?.toMillis()||0})).sort((a,b)=>b.submitted-a.submitted);
+      for(const type of ['license','insurance','registration','inspection']){
+        const state=coverage(trusted.data()||{},result.fields,type);
+        if(state.version&&state.expires)result.fields[type+'Expiry']=state.expires;
+      }
       result.verifiedVehicle=trusted.get('vehicleId')||null;
       const project=process.env.GCLOUD_PROJECT;
       const ownIds=[uid,profile.id,profile.get?.('dispatchSourceId'),secondary.id].filter(Boolean);
@@ -347,6 +409,8 @@ async function handle(
       result.agreementRecorded=!!result.fields.terms || record.termsAccepted===true || record.agreementAccepted===true;
       result.declaredPlate=vehicle.licensePlate||vehicle.plate||null;
     }
+    const portrait=await db.doc("accountPortraits/"+uid).get();
+    if(portrait.exists)result.profilePhoto="data:image/jpeg;base64,"+portrait.get("image");
     return result;
   }
   if(op==='vehicleChange'){
