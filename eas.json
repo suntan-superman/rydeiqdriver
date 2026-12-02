@@ -22,7 +22,10 @@
       "distribution": "store",
       "environment": "production",
       "node": "22.22.3",
-      "yarn": "1.22.22"
+      "yarn": "1.22.22",
+      "ios": {
+        "image": "macos-sequoia-15.6-xcode-26.2"
+      }
     }
   },
   "submit": {
