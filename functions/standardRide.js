@@ -114,7 +114,7 @@ async function operate(input, context) {
   const allowedMethods = ['sim-default', 'sim-alternate', 'sim-declined'];
   if (
     input.paymentMethod !== undefined &&
-    !allowedMethods.includes(input.paymentMethod)
+    !allowedMethods.includes(input.paymentMethod) && input.paymentMethod !== 'stripe-test'
   )
     fail('invalid-argument', 'Select a simulated payment method');
   if (!local) {
@@ -254,9 +254,18 @@ async function operate(input, context) {
         const { kind, ...details } = passenger;
         tx.create(saved, { ...details, updatedAt: FieldValue.serverTimestamp() });
       }
+      // Contact numbers are kept in a server-only document; ride snapshots are
+      // readable by both participants and must never contain personal numbers.
+      tx.create(db.doc('rideContacts/' + rideId), {
+        riderId: uid, bookingPhone: booking.phone || null,
+        passengerPhone: passenger.phone || null,
+      });
+      const publicBooking = {...booking}, publicPassenger = {...passenger};
+      delete publicBooking.phone;
+      delete publicPassenger.phone;
       tx.create(ref, {
         riderId: uid,
-        booking, passenger, bookingContact: booking.phone, financiallyResponsibleUid: uid,
+        booking: publicBooking, passenger: publicPassenger, financiallyResponsibleUid: uid,
         pickupConfirmation: confirmation,
         ...(pickupPoint ? {pickupPoint:{latitude:pickupPoint.latitude,longitude:pickupPoint.longitude}} : {}),
         ...(dropoffPoint ? {dropoffPoint:{latitude:dropoffPoint.latitude,longitude:dropoffPoint.longitude}} : {}),
@@ -424,12 +433,22 @@ async function operate(input, context) {
         if((bid.vehicleGeneration||0)!==(winnerProfile.get('vehicleGeneration')||0)) fail('failed-precondition','Driver vehicle changed. Request a revised offer.');
         const selectedMethod=input.paymentMethod??ride.paymentMethod;
         const wallet=await tx.get(db.doc('paymentPreferences/'+uid));
-        if(selectedMethod!=='sim-declined'&&wallet.get('methods')&&!wallet.get('methods').includes(selectedMethod))fail('failed-precondition','Select a currently saved payment method');
+        if(selectedMethod!=='sim-declined' && selectedMethod!=='stripe-test' && wallet.get('methods')&&!wallet.get('methods').includes(selectedMethod))fail('failed-precondition','Select a currently saved payment method');
         if (selectedMethod === 'sim-declined')
           fail(
             'failed-precondition',
             'Simulated payment declined; no driver awarded'
           );
+        if (selectedMethod === 'stripe-test') {
+          if (!/^pi_[\w]+$/.test(input.stripeIntentId || '')) fail('invalid-argument','Invalid test authorization.');
+          const authorization=await tx.get(db.doc('stripeTestAuthorizations/'+input.stripeIntentId));
+          if (!authorization.exists || authorization.get('status')!=='authorized' ||
+              authorization.get('rideId')!==rideId || authorization.get('riderId')!==uid ||
+              authorization.get('driverId')!==winner || authorization.get('revision')!==bid.revision ||
+              authorization.get('amountCents')!==bid.quote.totalCents ||
+              authorization.get('feeCents')!==bid.quote.deductionCents)
+            fail('failed-precondition','Test payment authorization does not match this offer.');
+        }
         for(const bidder of Object.keys(ride.bids))tx.set(outcome(bidder),{state:bidder===winner?'Awarded':'Not selected',updatedAt:FieldValue.serverTimestamp()},{merge:true});
         tx.create(db.doc('standardActiveDrivers/' + winner), { rideId });
         for (const invited of ride.invitedDrivers)
@@ -439,15 +458,15 @@ async function operate(input, context) {
             name:winnerProfile.get('publicName')||null,
             vehicle:winnerProfile.get('publicVehicleLabel')||null,
             plate:winnerProfile.get('publicLicensePlate')||null,
-            phone:winnerProfile.get('tripContactPhone')||null,
             photo:winnerProfile.get('publicPhotoUrl')||null,
           },
           paymentMethod:selectedMethod,
+          ...(selectedMethod==='stripe-test'?{stripeIntentId:input.stripeIntentId}:{}),
           driverId: winner,
           acceptedBid: bid,
           awardedAt: FieldValue.serverTimestamp(),
           status: 'awarded',
-          paymentState: 'simulated_authorized',
+          paymentState: selectedMethod==='stripe-test'?'stripe_test_authorized':'simulated_authorized',
         });
       } else if (operation === 'changeMethod') {
         if (
@@ -479,7 +498,7 @@ async function operate(input, context) {
           status: operation === 'expire' ? 'expired' : 'cancelled',
           closedAt:FieldValue.serverTimestamp(),
           cancellationRole:operation==='expire'?null:owner?'rider':'driver',
-          paymentState: 'void',
+          paymentState: ride.stripeIntentId?'stripe_test_void_pending':'void',
         });
       } else {
         if (!assigned) fail('permission-denied', 'Assigned driver only');
@@ -510,7 +529,7 @@ async function operate(input, context) {
           if(next==='completed') changes.completedAt=FieldValue.serverTimestamp();
           if(next==='en_route')changes.enRouteAt=FieldValue.serverTimestamp();
           if (next === 'completed') {
-            changes.paymentState = 'simulated_captured';
+            changes.paymentState = ride.stripeIntentId?'stripe_test_capture_pending':'simulated_captured';
             tx.delete(db.doc('standardActiveRiders/'+ride.riderId));
             tx.delete(db.doc('standardActiveDrivers/' + uid));
             const fare = ride.acceptedBid.quote;
@@ -521,14 +540,18 @@ async function operate(input, context) {
             tx.create(db.collection('payments').doc(rideId), {
               rideId,
               riderId: ride.riderId,
-              simulated: true,
+              simulated: !ride.stripeIntentId,
+              stripeTest: !!ride.stripeIntentId,
+              status: ride.stripeIntentId?'capture_pending':'simulated_captured',
               amountCents: fare.totalCents,
               paymentMethod: ride.paymentMethod,
             });
             tx.create(db.collection('earnings').doc(rideId), {
               rideId,
               driverId: uid,
-              simulated: true,
+              simulated: !ride.stripeIntentId,
+              stripeTest: !!ride.stripeIntentId,
+              status: ride.stripeIntentId?'capture_pending':'simulated_settled',
               activeSeconds: ride.enRouteAt?.toMillis ? Math.max(0, Math.round((Date.now()-ride.enRouteAt.toMillis())/1000)) : null,
               amountCents: fare.payoutCents, grossCents:fare.driverFareCents, settledAt:FieldValue.serverTimestamp(), estimate:acceptedEstimate||null,
               deductionCents: deduction,

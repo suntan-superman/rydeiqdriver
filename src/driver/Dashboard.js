@@ -18,6 +18,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Row, Segments, readable, ScreenTitle } from './Controls';
 import RideMap from './RideMap';
+import RideChat from './RideChat';
 import { key } from './session';
 import { startBackgroundLocation, stopBackgroundLocation } from './backgroundLocation';
 const stages = {
@@ -241,6 +242,11 @@ function Settlement({ e, historical }) {
 }
 export function Earnings({ data: d }) {
   const [progress,setProgress]=useState(null);
+  const [stripeEarnings,setStripeEarnings]=useState(null);
+  useEffect(()=>{let active=true;d.s.stripe({op:'driverEarnings'})
+    .then(value=>active&&setStripeEarnings(value)).catch(()=>{});
+    return ()=>{active=false;};
+  },[d.s,d.settlements.rows.length]);
   useEffect(()=>{
     let current=true;
     if(d.application?.simulationEnabled)d.s.feeProgress().then(value=>current&&setProgress(value)).catch(()=>current&&setProgress(null));
@@ -259,6 +265,13 @@ export function Earnings({ data: d }) {
   return (
     <>
       <ScreenTitle>Earnings</ScreenTitle>
+      <Card><Type kind="heading">Stripe test compensation</Type>
+        <Type kind="hint">No real bank deposits. Balances are updated when an administrator reconciles Stripe.</Type>
+        <Row label="Earned compensation" value={prices(stripeEarnings?.earnedCents || 0)} />
+        <Row label="Pending settlement" value={prices(stripeEarnings?.pendingCents || 0)} />
+        <Row label="Available test balance" value={prices(stripeEarnings?.availableCents || 0)} />
+        <Row label="Test payouts" value={String(stripeEarnings?.payouts?.length || 0)} />
+      </Card>
       {index>=0 && <Card><Type>{tiers[index].name} · simulated fee tier</Type>
         <Type kind="hint">Last 30 days · {progress.activity.rides} rides · {prices(progress.activity.gross)} gross. Older rides roll off.</Type>
         {next && <Type kind="hint">Next tier at {next.rides} rides or {prices(next.gross)} gross.</Type>}
@@ -287,6 +300,8 @@ export function Home({ data: d, navigate }) {
     { fontScale, width, height } = useWindowDimensions();
   const [point, P] = useState(null),
     [rider, setRider] = useState(null),
+    [chatOpen, setChatOpen] = useState(false),
+    [callBusy, setCallBusy] = useState(false),
     [confirm, C] = useState(false),
     [showTrip, setShowTrip] = useState(false);
   const [viewport, setViewport] = useState(0),
@@ -538,12 +553,18 @@ export function Home({ data: d, navigate }) {
               </View>
                 {rider?.bookedForOther && <Type kind="hint">Booked by {rider.bookingName || 'another account holder'}</Type>}
                 {!!rider?.instructions && <Type>Pickup instructions: {rider.instructions}</Type>}
-                {!!rider?.phone && <Button secondary title="Call passenger" onPress={() =>
-                  Linking.openURL('tel:' + rider.phone).catch(e => d.M(e.message))} />}
-                {!!rider?.bookingPhone && <Button secondary title="Call booking holder" onPress={() =>
-                  Linking.openURL('tel:' + rider.bookingPhone).catch(e => d.M(e.message))} />}
-                {!rider?.phone && rider?.bookedForOther && <Type kind="hint">No passenger phone provided.</Type>}
+                <Button secondary title="Message passenger" onPress={() => setChatOpen(true)} />
+                <Button secondary title={callBusy?'Calling…':'Call passenger privately'} disabled={callBusy}
+                  onPress={async()=>{setCallBusy(true);try{await d.s.callRide({rideId:trip.id});
+                    d.M('Your phone will ring, then connect to the passenger.');}
+                    catch(e){d.M(e.message);}finally{setCallBusy(false);}}} />
+                {rider?.bookedForOther && <Button secondary title="Call booking holder privately" disabled={callBusy}
+                  onPress={async()=>{setCallBusy(true);try{await d.s.callRide({rideId:trip.id,target:'booking'});
+                    d.M('Your phone will ring, then connect to the booking holder.');}
+                    catch(e){d.M(e.message);}finally{setCallBusy(false);}}} />}
               </Card>
+              <RideChat visible={chatOpen} onClose={() => setChatOpen(false)}
+                service={d.s} rideId={trip.id} uid={d.s.auth.currentUser?.uid} />
               {trip.location?.observedAt && (
                 <Type kind="hint">
                   Location last shared at{' '}

@@ -8,15 +8,36 @@ if (process.env.GCLOUD_PROJECT === 'demo-anyryde-ar02') {
 } else {
   Object.assign(exports, require('./index'));
 }
-exports.standardRide = functions.https.onCall(operate);
+exports.standardRide = functions.runWith({secrets:['APIFY_ANYRYDE_TOKEN'],minInstances:1,memory:'512MB'}).https.onCall(async (input, context) => {
+  try {
+    return await operate(input, context);
+  } catch (e) {
+    console.warn('standardRide failed', { operation: input?.operation, code: e.code, message: e.message });
+    throw e;
+  }
+});
 
 exports.webWorkspace = require('./webWorkspace');
+exports.rideVoice = functions.runWith({secrets:['TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN','TWILIO_FROM_NUMBER']})
+  .https.onCall(async (input, context) => {
+    if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'Sign in first.');
+    return require('./rideCommunications').call(input, context.auth);
+  });
+exports.stripeTest = functions.runWith({secrets:['STRIPE_TEST_SECRET_KEY']})
+  .https.onCall(require('./stripeTest').handle);
+exports.stripeTestWebhook = functions.runWith({secrets:['STRIPE_TEST_WEBHOOK_SECRET']})
+  .https.onRequest(require('./stripeTest').webhook);
+exports.stripeTestRideChanged = functions.runWith({secrets:['STRIPE_TEST_SECRET_KEY']})
+  .firestore.document('integrationTests/standard/rideRequests/{rideId}')
+  .onUpdate(require('./stripeTest').rideChanged);
+exports.adminCommunications = functions.runWith({secrets:['TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN','TWILIO_FROM_NUMBER']})
+  .https.onCall(require('./adminCommunications').handle);
 
 const notificationDelivery = require('./notificationDelivery');
 exports.notifyDriverInvitation = functions.firestore.document('integrationTests/standard/driverDiscovery/{uid}/offers/{rideId}').onCreate(notificationDelivery.invitation);
 exports.notifyRideTransition = functions.firestore.document('integrationTests/standard/rideRequests/{rideId}').onUpdate(notificationDelivery.rideChanged);
 exports.notifyDriverReview = functions.firestore.document('driverApplications/{uid}').onUpdate(notificationDelivery.reviewChanged);
 
-exports.anyRydeMaps = functions.runWith({secrets:['GOOGLE_MAPS_BACKEND_API_KEY'],maxInstances:10}).https.onCall(require('./maps').lookup);
+exports.anyRydeMaps = functions.runWith({secrets:['GOOGLE_MAPS_BACKEND_API_KEY'],maxInstances:10,minInstances:1,memory:'512MB'}).https.onCall(require('./maps').lookup);
 
 exports.refreshDriverFuel = functions.pubsub.schedule('0 5 * * *').timeZone('America/Los_Angeles').onRun(()=>require('./vehicleEconomics').refreshFuel());

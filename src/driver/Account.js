@@ -42,12 +42,20 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
     ['Trip history', 'time-outline'],
     ['Appearance', 'contrast-outline'],
     ['Notifications', 'notifications-outline'],
+    ['Operations messages', 'chatbubbles-outline'],
     ['Safety and support', 'shield-outline'],
     ['Driver agreement', 'document-text-outline'],
     ['Privacy policy', 'lock-closed-outline'],
     ['Manage account', 'settings-outline'],
     ['Sign out', 'log-out-outline'],
   ];
+  const [inbox,setInbox]=useState([]);
+  const [reply,setReply]=useState({});
+  React.useEffect(()=>{if(page!=='Operations messages')return;
+    let active=true;d.s.communication({op:'inbox'}).then(rows=>active&&setInbox(rows))
+      .catch(e=>active&&d.M(e.message));
+    return ()=>{active=false;};
+  },[page,d.s]);
   const logout = async () => {
     onSignOutStart();
     try {
@@ -113,6 +121,16 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
             <Type kind="hint">{d.s.auth.currentUser?.email}</Type>
           </View>
         </View>
+        <Card>
+          <Type kind="heading">Stripe test payouts</Type>
+          <Type kind="hint">Optional for simulated rides. Test mode does not send money to a bank.</Type>
+          <Button secondary title="Set up test payouts" onPress={async()=>{
+            try{const result=await d.s.stripe({op:'onboard'});
+              if(result.url)await Linking.openURL(result.url);
+              else d.M('Stripe test payout account is ready.');
+            }catch(e){d.M(e.message);}
+          }} />
+        </Card>
         {[menu.slice(0, 7), menu.slice(7, 12), menu.slice(12)].map((group) => (
           <Card key={group[0][0]}>
             {group.map(([label, icon]) => (
@@ -150,6 +168,20 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
           <Row label="Open profile" onPress={portal} />
         </Card>
       )}
+      {page === 'Operations messages' && <>
+        <Button secondary title="Refresh messages" onPress={async()=>{
+          try{setInbox(await d.s.communication({op:'inbox'}));}catch(e){d.M(e.message);}
+        }} />
+        {inbox.length ? inbox.map(item=><Card key={item.id}>
+          <Type kind="hint">AnyRyde Operations</Type><Type>{item.body}</Type>
+          <Field label="Reply" value={reply[item.id] || ''} onChange={value=>setReply(old=>({...old,[item.id]:value}))} />
+          <Button secondary title="Send reply" disabled={!reply[item.id]?.trim()} onPress={async()=>{
+            try{await d.s.communication({op:'reply',messageId:item.id,body:reply[item.id]});
+              setReply(old=>({...old,[item.id]:''}));d.M('Reply sent.');}
+            catch(e){d.M(e.message);}
+          }} />
+        </Card>) : <Type>No operations messages yet.</Type>}
+      </>}
       {page === 'Driver application' && (
         <Card>
           <Row
