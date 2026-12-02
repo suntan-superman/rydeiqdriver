@@ -22,13 +22,14 @@ async function handle(input, auth) {
     return {id: ref.id};
   }
   if (input.op !== 'financialOverview') fail('invalid-argument', 'Unknown financial operation.');
-  const [payments, earnings, expenses, stripe, balances, payouts, communications] = await Promise.all([
+  const [payments, earnings, expenses, stripe, balances, payouts, communications, accounts] = await Promise.all([
     root().collection('payments').limit(500).get(), root().collection('earnings').limit(500).get(),
     root().collection('operatingExpenses').limit(500).get(),
     root().collection('stripeTestTransactions').limit(500).get(),
     root().collection('stripeTestBalances').limit(100).get(),
     root().collection('stripeTestPayouts').limit(500).get(),
     admin.firestore().collection('opsCommunicationCosts').limit(500).get(),
+    root().collection('stripeTestDrivers').limit(100).get(),
   ]);
   const payoutByRide = new Map(earnings.docs.map(doc => [doc.id, doc.get('amountCents') || 0]));
   const simulated = payments.docs.filter(doc => doc.get('simulated') !== false).map(doc => {
@@ -45,6 +46,11 @@ async function handle(input, auth) {
     recordedAt:doc.get('recordedAt')?.toMillis?.() || null}));
   const driverBalances=balances.docs.map(doc=>({driverId:doc.id,...doc.data(),
     updatedAt:doc.get('updatedAt')?.toMillis?.() || null}));
+  const driverAccounts=accounts.docs.map(doc=>({driverId:doc.id,accountId:doc.get('accountId'),
+    status:doc.get('status') || 'not_checked',transfers:doc.get('transfers') || 'unknown',
+    payoutsEnabled:doc.get('payoutsEnabled') === true,
+    requirementsDue:doc.get('requirementsDue') || [],
+    checkedAt:doc.get('checkedAt')?.toMillis?.() || null}));
   const driverPayouts=payouts.docs.map(doc=>({id:doc.id,...doc.data(),
     createdAt:doc.get('createdAt')?.toMillis?.() || null}));
   const sum = (rows, field) => rows.reduce((total,row) => total + (Number(row[field]) || 0),0);
@@ -54,7 +60,7 @@ async function handle(input, auth) {
   const operatingCents = sum(manualExpenses,'amountCents');
   const communicationsCents=communications.docs.reduce((total,doc)=>total+(doc.get('amountCents') || 0),0);
   return {transactions:[...testTransactions,...simulated],expenses:manualExpenses,
-    driverBalances,driverPayouts,
+    driverBalances,driverPayouts,driverAccounts,
     totals:{simulatedBookingsCents:sum(simulated,'amountCents'),
       simulatedPlatformFeeCents:sum(simulated,'platformFeeCents'),
       simulatedDriverCompensationCents:sum(simulated,'payoutCents'),

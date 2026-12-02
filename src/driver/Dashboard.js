@@ -267,6 +267,9 @@ export function Earnings({ data: d }) {
       <ScreenTitle>Earnings</ScreenTitle>
       <Card><Type kind="heading">Stripe test compensation</Type>
         <Type kind="hint">No real bank deposits. Balances are updated when an administrator reconciles Stripe.</Type>
+        <Row label="Stripe account" value={stripeEarnings?.account?.status === 'ready'
+          ? 'Ready for test payouts' : stripeEarnings?.account?.status === 'onboarding'
+            ? 'Onboarding incomplete' : 'Not set up'} />
         <Row label="Earned compensation" value={prices(stripeEarnings?.earnedCents || 0)} />
         <Row label="Pending settlement" value={prices(stripeEarnings?.pendingCents || 0)} />
         <Row label="Available test balance" value={prices(stripeEarnings?.availableCents || 0)} />

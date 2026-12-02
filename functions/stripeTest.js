@@ -44,7 +44,7 @@ async function createConnectedAccount(uid, email) {
       contact_email: email,
       display_name: 'AnyRyde Driver',
       identity: {country: 'us', entity_type: 'individual'},
-      configuration: {merchant: {capabilities: {card_payments: {requested: true}}}},
+      configuration: {recipient: {capabilities: {stripe_balance: {stripe_transfers: {requested: true}}}}},
       defaults: {responsibilities: {fees_collector: 'application', losses_collector: 'application'}},
       dashboard: 'express', metadata: {anyryde_uid: uid},
     }),
@@ -69,20 +69,52 @@ async function driverAccount(uid, email) {
   await ref.set({accountId:value.id,mode:'test',createdAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
   return value.id;
 }
+async function connectedStatus(uid) {
+  const ref = root().collection('stripeTestDrivers').doc(uid);
+  const saved = await ref.get();
+  if (!saved.exists) return {status:'not_started'};
+  const accountId = saved.get('accountId');
+  const [account,recipientResponse] = await Promise.all([
+    api('GET','accounts/'+accountId),
+    fetch('https://api.stripe.com/v2/core/accounts/'+accountId+'?include%5B0%5D=configuration.recipient', {
+      headers:{Authorization:'Bearer '+secret(),'Stripe-Version':'2026-11-18.endive'},
+    }),
+  ]);
+  const recipient = await recipientResponse.json();
+  if (!recipientResponse.ok) fail('failed-precondition',recipient.error?.message || 'Stripe recipient status unavailable.');
+  const transfers = recipient.configuration?.recipient?.capabilities?.stripe_balance?.stripe_transfers?.status || 'inactive';
+  const status = {
+    status: account.details_submitted && transfers === 'active' && account.payouts_enabled
+      ? 'ready' : 'onboarding',
+    accountId: account.id,
+    detailsSubmitted: !!account.details_submitted,
+    payoutsEnabled: !!account.payouts_enabled,
+    chargesEnabled: !!account.charges_enabled,
+    transfers,
+    cardPayments: account.capabilities?.card_payments || 'inactive',
+    requirementsDue: account.requirements?.currently_due || [],
+    disabledReason: account.requirements?.disabled_reason || null,
+  };
+  await ref.set({...status, checkedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+  return status;
+}
 async function handle(input, context) {
   if (!context.auth) fail('unauthenticated','Sign in first.');
   const uid = context.auth.uid;
   const workspace = await testWorkspace(context.auth,false);
   const role = workspace.role;
+  if (input.op === 'accountStatus') {
+    if (role !== 'driver') fail('permission-denied','Driver only.');
+    return connectedStatus(uid);
+  }
   if (input.op === 'onboard') {
     if (role !== 'driver') fail('permission-denied','Driver only.');
     const id = await driverAccount(uid,context.auth.token.email);
-    const account = await api('GET','accounts/'+id);
-    if (account.details_submitted && account.payouts_enabled)
-      return {status:'ready',accountId:id};
+    const status = await connectedStatus(uid);
+    if (status.status === 'ready') return status;
     const link = await api('POST','account_links',{account:id,type:'account_onboarding',
       refresh_url:'https://anyryde.com/account',return_url:'https://anyryde.com/account'});
-    return {status:'onboarding',url:link.url};
+    return {...status,url:link.url};
   }
   if (input.op === 'walletSetup') {
     if (role !== 'rider') fail('permission-denied','Rider only.');
@@ -102,12 +134,13 @@ async function handle(input, context) {
   }
   if (input.op === 'driverEarnings') {
     if (role !== 'driver') fail('permission-denied','Driver only.');
+    const account = await connectedStatus(uid);
     const balance = await root().collection('stripeTestBalances').doc(uid).get();
     const [transactions,payouts] = await Promise.all([
       root().collection('stripeTestTransactions').where('driverId','==',uid).limit(100).get(),
       root().collection('stripeTestPayouts').where('driverId','==',uid).limit(100).get(),
     ]);
-    return {availableCents:balance.get('availableCents') || 0,
+    return {account,availableCents:balance.get('availableCents') || 0,
       pendingCents:balance.get('pendingCents') || 0,
       earnedCents:transactions.docs.filter(doc=>doc.get('status')==='captured').reduce((sum,doc)=>sum+(doc.get('payoutCents') || 0),0),
       payouts:payouts.docs.map(doc=>({id:doc.id,amountCents:doc.get('amountCents'),status:doc.get('status')}))};
@@ -122,8 +155,8 @@ async function handle(input, context) {
       fail('failed-precondition','Offer changed or closed.');
     const driver = await root().collection('stripeTestDrivers').doc(input.driverId).get();
     if (!driver.exists) fail('failed-precondition','Driver must finish Stripe test onboarding first.');
-    const account = await api('GET','accounts/'+driver.get('accountId'));
-    if (!account.payouts_enabled) fail('failed-precondition','Driver test payouts are not ready.');
+    const status = await connectedStatus(input.driverId);
+    if (status.status !== 'ready') fail('failed-precondition','Driver test transfers or payouts are not ready.');
     const customerId = await customer(uid,context.auth.token.email);
     const q = bid.quote;
     if (!Number.isSafeInteger(q?.totalCents) || !Number.isSafeInteger(q?.deductionCents) ||
@@ -131,7 +164,7 @@ async function handle(input, context) {
       fail('failed-precondition','Invalid accepted fee snapshot.');
     const intent = await api('POST','payment_intents',{amount:q.totalCents,currency:'usd',customer:customerId,
       capture_method:'manual',payment_method_types:['card'],
-      application_fee_amount:q.deductionCents,transfer_data:{destination:account.id},
+      application_fee_amount:q.deductionCents,transfer_data:{destination:status.accountId},
       metadata:{anyryde_ride:input.rideId,anyryde_rider:uid,anyryde_driver:input.driverId,
         anyryde_revision:String(input.revision),anyryde_fee_version:q.feeVersion || q.policy || 'unknown'}},
       'anyryde-award-'+input.rideId+'-'+input.driverId+'-'+input.revision);
@@ -201,13 +234,14 @@ async function handle(input, context) {
     const balances=[];
     for (const doc of accounts.docs) {
       const accountId=doc.get('accountId');
-      const [balance,payouts]=await Promise.all([
+      const [balance,payouts,status]=await Promise.all([
         api('GET','balance',{},null,accountId),
         api('GET','payouts',{limit:20},null,accountId),
+        connectedStatus(doc.id),
       ]);
       const availableCents=(balance.available || []).find(row=>row.currency==='usd')?.amount || 0;
       const pendingCents=(balance.pending || []).find(row=>row.currency==='usd')?.amount || 0;
-      balances.push({driverId:doc.id,availableCents,pendingCents});
+      balances.push({driverId:doc.id,availableCents,pendingCents,accountStatus:status.status});
       await root().collection('stripeTestBalances').doc(doc.id).set({availableCents,pendingCents,
         updatedAt:admin.firestore.FieldValue.serverTimestamp()});
       for (const payout of payouts.data || []) await root().collection('stripeTestPayouts').doc(payout.id).set({

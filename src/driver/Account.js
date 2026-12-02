@@ -1,6 +1,6 @@
 import { emulatorHost } from '../standard/emulatorHost';
 import React, { useState } from 'react';
-import { Linking, Platform, Image, Switch, View, Text, Pressable } from 'react-native';
+import { AppState, Linking, Platform, Image, Switch, View, Text, Pressable } from 'react-native';
 import { signOut } from 'firebase/auth';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Row, Segments, readable, ScreenTitle } from './Controls';
@@ -16,6 +16,23 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
     [wear, W] = useState(String(d.settings.wearCentsPerMile ?? '')),
     [del, D] = useState(false);
   const [displayName,setDisplayName]=useState('');
+  const [stripeStatus,setStripeStatus]=useState(null);
+  const stripeService=React.useRef(d.s);
+  stripeService.current=d.s;
+  React.useEffect(()=>{
+    let active=true, pending=false;
+    const refresh=async()=>{
+      if(pending)return;
+      pending=true;
+      try{const value=await stripeService.current.stripe({op:'accountStatus'});
+        if(active)setStripeStatus(value);
+      }catch{if(active)setStripeStatus({status:'unavailable'});}
+      finally{pending=false;}
+    };
+    refresh();
+    const subscription=AppState.addEventListener('change',state=>{if(state==='active')refresh();});
+    return()=>{active=false;subscription.remove();};
+  },[]);
   React.useEffect(()=>{setDisplayName(app?.displayName||f.name||'');},[app?.displayName,f.name]);
   const [page, open] = useState(''),
     [matching, match] = useState(false),
@@ -123,13 +140,18 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
         </View>
         <Card>
           <Type kind="heading">Stripe test payouts</Type>
-          <Type kind="hint">Optional for simulated rides. Test mode does not send money to a bank.</Type>
-          <Button secondary title="Set up test payouts" onPress={async()=>{
+          <Type kind="hint">{stripeStatus?.status==='ready'
+            ? 'Ready for Stripe test payouts · transfers active. No real bank deposit.'
+            : stripeStatus?.status==='onboarding' ? 'Test onboarding is incomplete.'
+              : stripeStatus?.status==='not_started' ? 'No Stripe test payout account yet.'
+                : stripeStatus?.status==='unavailable' ? 'Could not refresh Stripe status.'
+                  : 'Checking Stripe test status…'}</Type>
+          {stripeStatus?.status!=='ready' && <Button secondary title={stripeStatus?.status==='onboarding'?'Continue test onboarding':'Set up test payouts'} onPress={async()=>{
             try{const result=await d.s.stripe({op:'onboard'});
               if(result.url)await Linking.openURL(result.url);
-              else d.M('Stripe test payout account is ready.');
+              else setStripeStatus(result);
             }catch(e){d.M(e.message);}
-          }} />
+          }} />}
         </Card>
         {[menu.slice(0, 7), menu.slice(7, 12), menu.slice(12)].map((group) => (
           <Card key={group[0][0]}>
