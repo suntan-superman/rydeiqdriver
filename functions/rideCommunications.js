@@ -70,7 +70,8 @@ async function call(input, auth) {
     admin.firestore().doc('driverApplications/' + ride.get('driverId')).get(),
   ]);
   const driverPhone = phone(driver.get('contactPhone') || driver.get('phoneNumber') || driver.get('phone') ||
-    application.get('webApplication.fields.phone') || application.get('personal_info.phone') || application.get('phone'));
+    application.get('webApplication.fields.phone') || application.get('personal_info.phoneNumber') ||
+    application.get('personal_info.phone') || application.get('phone'));
   const target = riderCalling
     ? driverPhone
     : phone(input.target === 'booking' ? contact.get('bookingPhone') || ride.get('bookingContact')
@@ -81,7 +82,9 @@ async function call(input, auth) {
   if (!caller || !target) error('failed-precondition', 'A verified contact number is needed for private calling.');
   if (caller === target) error('failed-precondition', 'Both call participants use the same phone number.');
   const xml = `<Response><Dial callerId="${from}">${target}</Dial></Response>`;
-  const body = new URLSearchParams({To: caller, From: from, Twiml: xml, TimeLimit: '900'});
+  const statusUrl = `https://us-central1-ryde-9d4bf.cloudfunctions.net/rideVoiceStatus?rideId=${encodeURIComponent(input.rideId)}`;
+  const body = new URLSearchParams({To: caller, From: from, Twiml: xml, TimeLimit: '900',
+    StatusCallback: statusUrl, StatusCallbackMethod: 'POST'});
   const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Calls.json`, {
     method: 'POST', headers: {Authorization: 'Basic ' + Buffer.from(sid + ':' + token).toString('base64'),
       'Content-Type': 'application/x-www-form-urlencoded'}, body,

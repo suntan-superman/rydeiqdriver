@@ -38,7 +38,8 @@ async function recipients(input) {
     const application = await db().doc('driverApplications/'+doc.id).get();
     selected.push({uid:doc.id,name:doc.get('publicName') || 'Driver',
       phone:phone(doc.get('contactPhone') || doc.get('phoneNumber') ||
-        application.get('webApplication.fields.phone') || application.get('personal_info.phone') || application.get('phone'))});
+        application.get('webApplication.fields.phone') || application.get('personal_info.phoneNumber') ||
+        application.get('personal_info.phone') || application.get('phone'))});
     if (selected.length>=100) break;
   }
   return selected;
@@ -93,6 +94,15 @@ async function handle(input,context) {
     }
     let recorded=0,pending=0;
     for (const item of refs.slice(0,200)) {
+      if (item.kind === 'Calls') {
+        const cost = await require('./twilioCallCosts').callCost(item.sid);
+        if (!cost) {pending++;continue;}
+        await db().collection('opsCommunicationCosts').doc(item.sid).set({
+          provider:'twilio',kind:'Calls',...cost,rideId:item.rideId,
+          updatedAt:admin.firestore.FieldValue.serverTimestamp()}, {merge:true});
+        recorded++;
+        continue;
+      }
       const url=`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/${item.kind}/${item.sid}.json`;
       const response=await fetch(url,{headers:{Authorization:twilioAuth()}});
       if (!response.ok) {pending++;continue;}

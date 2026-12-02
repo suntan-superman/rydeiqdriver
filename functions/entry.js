@@ -23,6 +23,10 @@ exports.rideVoice = functions.runWith({secrets:['TWILIO_ACCOUNT_SID','TWILIO_AUT
     if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'Sign in first.');
     return require('./rideCommunications').call(input, context.auth);
   });
+exports.rideVoiceInbound = functions.runWith({secrets:['TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN']})
+  .https.onRequest(require('./voiceWebhooks').inbound);
+exports.rideVoiceStatus = functions.runWith({secrets:['TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN']})
+  .https.onRequest(require('./voiceWebhooks').status);
 exports.stripeTest = functions.runWith({secrets:['STRIPE_TEST_SECRET_KEY']})
   .https.onCall(require('./stripeTest').handle);
 exports.stripeTestWebhook = functions.runWith({secrets:['STRIPE_TEST_WEBHOOK_SECRET']})
