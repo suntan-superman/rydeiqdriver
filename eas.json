@@ -19,7 +19,10 @@
     },
     "production": {
       "autoIncrement": true,
-      "node": "20.19.4"
+      "distribution": "store",
+      "environment": "production",
+      "node": "22.22.3",
+      "yarn": "1.22.22"
     }
   },
   "submit": {

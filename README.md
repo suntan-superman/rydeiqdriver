@@ -27,6 +27,24 @@ pod install
 cd ..
 ```
 
+## EAS production iOS builds
+
+The `production` profile creates an App Store distribution build and uses the EAS
+`production` environment. Local `.env` files are excluded from cloud uploads.
+Before building, set the public client variables listed in `.env.example` in the
+EAS project under **Environment variables → production**. In particular, supply
+the Firebase client variables and `EXPO_PUBLIC_GOOGLE_MAPS_IOS_API_KEY`; set
+`EXPO_PUBLIC_STANDARD_DEMO` to `0`. Do not place the backend Maps secret in EAS.
+Check the configured names with `eas env:list --environment production`.
+The remote iOS build number increments automatically. If an App Store Connect
+record already has builds, synchronize the remote build number with
+`eas build:version:set --platform ios` before the first cloud build.
+
+```sh
+eas build --platform ios --profile production
+eas submit --platform ios --profile production --latest
+```
+
 ## Testing against Firebase
 
 Use the matching app's public Firebase and Google Maps values in an ignored `.env` or EAS build environment. Set `EXPO_PUBLIC_FIREBASE_PROJECT_ID=ryde-9d4bf` and `EXPO_PUBLIC_STANDARD_DEMO=0`. Sign in with your existing AnyRyde email and password. An administrator can enable simulation for an existing account under Operations → Accounts → Simulated ride access. Simulated bookings and settlement use the project's isolated test records. The emulator instructions below apply only to optional developer regressions.
