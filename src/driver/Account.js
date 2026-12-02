@@ -8,7 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useColors, Button, Card, Field, Type } from './design';
 import { testRequestSound, unregisterPush, registerPush } from './push';
 import { stopBackgroundLocation } from './backgroundLocation';
-export function Account({ data: d, appearance, setAppearance }) {
+export function Account({ data: d, appearance, setAppearance, onSignOutStart, onSignOutError }) {
   const app = d.application,
     f = app?.fields || {},
     [eff, E] = useState(String(d.settings.efficiency ?? '')),
@@ -49,16 +49,19 @@ export function Account({ data: d, appearance, setAppearance }) {
     ['Sign out', 'log-out-outline'],
   ];
   const logout = async () => {
-    if (d.s.local && d.profile?.online)
-      await Promise.race([
-        d
-          .send('availability', Date.now().toString(), { online: false })
-          .catch(() => false),
-        new Promise((resolve) => setTimeout(resolve, 3000)),
-      ]);
-    await unregisterPush(d.s).catch(() => {});
-    await stopBackgroundLocation().catch(() => {});
-    await signOut(d.s.auth);
+    onSignOutStart();
+    try {
+      if (d.s.local && d.profile?.online)
+        await Promise.race([
+          d.send('availability', Date.now().toString(), { online: false }).catch(() => false),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ]);
+      await unregisterPush(d.s).catch(() => {});
+      await stopBackgroundLocation().catch(() => {});
+      await signOut(d.s.auth);
+    } catch (error) {
+      onSignOutError(error.message || 'Could not sign out. Please try again.');
+    }
   };
   function choosePage(label){
     if(label==='Operating expenses'){
@@ -119,7 +122,7 @@ export function Account({ data: d, appearance, setAppearance }) {
                 icon={icon}
                 onPress={() =>
                   label === 'Sign out'
-                    ? logout().catch((e) => d.M(e.message))
+                    ? logout()
                     : choosePage(label)
                 }
               />

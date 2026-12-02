@@ -69,7 +69,7 @@ function IncomingRequest({ data: d, navigation }) {
   </View>;
 }
 function Section({ navigation, route }) {
-  const { data: d, appearance, setAppearance } = useContext(Session),
+  const { data: d, appearance, setAppearance, onSignOutStart, onSignOutError } = useContext(Session),
     name = route.name,
     c = useColors();
   const [now, setNow] = useState(Date.now());
@@ -97,7 +97,7 @@ function Section({ navigation, route }) {
           ) : name === 'Earnings' ? (
             <Earnings data={d} />
           ) : name === 'Account' ? (
-            <Account {...{ data: d, appearance, setAppearance }} />
+            <Account {...{ data: d, appearance, setAppearance, onSignOutStart, onSignOutError }} />
           ) : (
             <>
               <Type kind="title">Schedule</Type>
@@ -187,12 +187,12 @@ function Section({ navigation, route }) {
     </>
   );
 }
-function Signed({ s, user, appearance, setAppearance }) {
+function Signed({ s, user, appearance, setAppearance, onSignOutStart, onSignOutError }) {
   const data = useDriver(s, user.uid);
   const navigation = useRef(null);
   usePush(s, navigation, data.refresh, data.M);
   return (
-    <Session.Provider value={{ data, appearance, setAppearance }}>
+    <Session.Provider value={{ data, appearance, setAppearance, onSignOutStart, onSignOutError }}>
       <NavigationContainer ref={navigation}>
         <Stack.Navigator
           screenOptions={{ headerShown: false, animation: 'none' }}
@@ -208,6 +208,8 @@ function Signed({ s, user, appearance, setAppearance }) {
 export default function DriverApp() {
   const [s, S] = useState(null),
     [user, U] = useState(undefined),
+    [signingOut, setSigningOut] = useState(false),
+    [signOutError, setSignOutError] = useState(''),
     [err, E] = useState(''),
     [appearance, A] = useState('System'),
     scheme = useColorScheme();
@@ -216,7 +218,10 @@ export default function DriverApp() {
     try {
       const api = service();
       S(api);
-      stop = onAuthStateChanged(api.auth, U, (e) => E(e.message));
+      stop = onAuthStateChanged(api.auth, next => {
+        U(next);
+        if (!next) setSigningOut(false);
+      }, (e) => E(e.message));
       AsyncStorage.getItem('driver:appearance')
         .then((v) => v && A(v))
         .catch((e) => E(e.message));
@@ -256,7 +261,11 @@ export default function DriverApp() {
             <Type kind="error">{err}</Type>
           ) : user === undefined ? (
             <ActivityIndicator accessibilityLabel="Loading account" />
+          ) : signingOut ? (
+            <ActivityIndicator accessibilityLabel="Signing out" />
           ) : user ? (
+            <>
+            {!!signOutError && <Type kind="error">{signOutError}</Type>}
             <Signed
               key={user.uid}
               {...{ s, user, appearance }}
@@ -266,7 +275,10 @@ export default function DriverApp() {
                   E(e.message),
                 );
               }}
+              onSignOutStart={() => { setSignOutError(''); setSigningOut(true); }}
+              onSignOutError={message => { setSigningOut(false); setSignOutError(message); }}
             />
+            </>
           ) : (
             <Identity auth={s.auth} />
           )}
