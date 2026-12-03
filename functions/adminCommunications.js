@@ -66,7 +66,27 @@ async function handle(input,context) {
   if (input.op==='inbox') {
     const rows = await db().collection('driverInbox').doc(uid).collection('messages')
       .orderBy('createdAt','desc').limit(50).get();
-    return rows.docs.map(doc=>({id:doc.id,...doc.data(),createdAt:doc.get('createdAt')?.toMillis() || null}));
+    return rows.docs.filter(doc=>doc.get('deleted')!==true).map(doc=>({id:doc.id,...doc.data(),createdAt:doc.get('createdAt')?.toMillis() || null,
+      lastMessageAt:doc.get('lastMessageAt')?.toMillis() || doc.get('createdAt')?.toMillis() || null}));
+  }
+  if (input.op==='manage') {
+    if (!validId(input.messageId) || !['read','unread','archive','unarchive','delete','mute','unmute'].includes(input.action))
+      fail('invalid-argument','Select a message action.');
+    const ref=db().collection('driverInbox').doc(uid).collection('messages').doc(input.messageId);
+    if (!(await ref.get()).exists) fail('not-found','Message unavailable.');
+    const fields={read:{readAt:admin.firestore.FieldValue.serverTimestamp()},
+      unread:{readAt:null},archive:{archived:true},unarchive:{archived:false},
+      delete:{deleted:true},mute:{muted:true},unmute:{muted:false}};
+    await ref.update(fields[input.action]);return {ok:true};
+  }
+  if (input.op==='threadDriver') {
+    if (!validId(input.messageId)) fail('invalid-argument','Select a message.');
+    const parent=db().collection('driverInbox').doc(uid).collection('messages').doc(input.messageId);
+    const message=await parent.get();if (!message.exists || message.get('deleted')===true) fail('not-found','Message unavailable.');
+    const rows=await parent.collection('replies').orderBy('createdAt','asc').limit(100).get();
+    return {message:{id:message.id,body:message.get('body'),createdAt:message.get('createdAt')?.toMillis() || null},
+      replies:rows.docs.map(doc=>({id:doc.id,body:doc.get('body'),from:doc.get('from'),
+        createdAt:doc.get('createdAt')?.toMillis() || null}))};
   }
   if (input.op==='reply') {
     if (!validId(input.messageId) || !text(input.body)) fail('invalid-argument','Enter a reply.');
@@ -74,7 +94,8 @@ async function handle(input,context) {
     if (!(await parent.get()).exists) fail('permission-denied','Message unavailable.');
     const ref = parent.collection('replies').doc();
     await ref.create({body:input.body.trim(),from:uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});
-    await parent.update({lastReplyAt:admin.firestore.FieldValue.serverTimestamp(),replyCount:admin.firestore.FieldValue.increment(1)});
+    await parent.update({lastReplyAt:admin.firestore.FieldValue.serverTimestamp(),lastMessageAt:admin.firestore.FieldValue.serverTimestamp(),
+      lastBody:input.body.trim(),replyCount:admin.firestore.FieldValue.increment(1),readAt:admin.firestore.FieldValue.serverTimestamp()});
     return {id:ref.id};
   }
   if (!(await isAccountAdmin(context.auth))) fail('permission-denied','Administrator required.');
@@ -128,8 +149,23 @@ async function handle(input,context) {
       fail('not-found','Message unavailable.');
     const rows=await db().collection('driverInbox').doc(input.driverId).collection('messages')
       .doc(input.messageId).collection('replies').orderBy('createdAt','asc').limit(50).get();
-    return rows.docs.map(doc=>({id:doc.id,body:doc.get('body'),
+    return rows.docs.map(doc=>({id:doc.id,body:doc.get('body'),from:doc.get('from'),
       createdAt:doc.get('createdAt')?.toMillis() || null}));
+  }
+  if (input.op==='adminReply') {
+    if (!validId(input.messageId) || !validId(input.driverId) || !text(input.body)) fail('invalid-argument','Enter a reply.');
+    const original=await db().collection('opsAdminCommunications').doc(input.messageId).get();
+    if (!original.exists || !(original.get('recipientIds') || []).includes(input.driverId)) fail('not-found','Conversation unavailable.');
+    const parent=db().collection('driverInbox').doc(input.driverId).collection('messages').doc(input.messageId);
+    if (!(await parent.get()).exists) fail('not-found','Conversation unavailable.');
+    const ref=parent.collection('replies').doc();
+    await ref.create({body:input.body.trim(),from:'AnyRyde Operations',adminId:uid,
+      createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    await parent.update({lastBody:input.body.trim(),lastMessageAt:admin.firestore.FieldValue.serverTimestamp(),
+      readAt:null,archived:false,deleted:false,replyCount:admin.firestore.FieldValue.increment(1)});
+    await sendEvent('admin-reply:'+ref.id,input.driverId,'driver','Message from AnyRyde Operations',
+      input.body.trim().slice(0,110),{type:'admin_message',messageId:input.messageId});
+    return {id:ref.id};
   }
   if (!['preview','send'].includes(input.op) || !text(input.body)) fail('invalid-argument','Enter a message up to 320 characters.');
   const channels = input.channels || ['in_app','push'];
@@ -156,11 +192,12 @@ async function handle(input,context) {
     createdAt:admin.firestore.FieldValue.serverTimestamp(),status:'queued'});
   for (const user of users) batch.create(db().collection('driverInbox').doc(user.uid).collection('messages').doc(messageRef.id),{
     body:input.body.trim(),from:'AnyRyde Operations',adminMessageId:messageRef.id,
-    createdAt:admin.firestore.FieldValue.serverTimestamp(),replyCount:0});
+    createdAt:admin.firestore.FieldValue.serverTimestamp(),lastMessageAt:admin.firestore.FieldValue.serverTimestamp(),
+    lastBody:input.body.trim(),readAt:null,archived:false,deleted:false,muted:false,replyCount:0});
   await batch.commit();
   const results=await Promise.allSettled(users.map(async user=>{
     if (channels.includes('push')) await sendEvent('admin:'+messageRef.id+':'+user.uid,
-      user.uid,'driver','Message from AnyRyde Operations',input.body.trim().slice(0,110),{type:'admin_message'});
+      user.uid,'driver','Message from AnyRyde Operations',input.body.trim().slice(0,110),{type:'admin_message',messageId:messageRef.id});
     if (channels.includes('sms') && user.phone) {
       const params=new URLSearchParams({To:user.phone,From:process.env.TWILIO_FROM_NUMBER,
         Body:'AnyRyde Operations: '+input.body.trim()});

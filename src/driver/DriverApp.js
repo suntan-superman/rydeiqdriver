@@ -21,6 +21,7 @@ import { Home, Earnings } from './Dashboard';
 import { Requests } from './Bidding';
 import { Account } from './Account';
 import { usePush } from './push';
+import Messages,{useMessageInbox,useMessageAnnouncements,useRiderAnnouncements} from './Messages';
 import { readable } from './Controls';
 const Stack = createNativeStackNavigator(),
   Session = createContext(null),
@@ -98,7 +99,7 @@ function Section({ navigation, route }) {
           ) : name === 'Earnings' ? (
             <Earnings data={d} />
           ) : name === 'Account' ? (
-            <Account {...{ data: d, appearance, setAppearance, onSignOutStart, onSignOutError }} />
+            <Account {...{ data: d, appearance, setAppearance, onSignOutStart, onSignOutError }} onOpenMessages={()=>navigation.navigate('Messages')} />
           ) : (
             <>
               <Type kind="title">Schedule</Type>
@@ -192,8 +193,23 @@ function Signed({ s, user, appearance, setAppearance, onSignOutStart, onSignOutE
   const data = useDriver(s, user.uid);
   const navigation = useRef(null);
   usePush(s, navigation, data.refresh, data.M);
+  const inbox=useMessageInbox(s,user.uid);
+  useMessageAnnouncements(inbox,data.profile?.online===true,!!data.active);
+  useRiderAnnouncements(s,user.uid,data.active?.id,data.profile?.online===true);
   return (
     <Session.Provider value={{ data, appearance, setAppearance, onSignOutStart, onSignOutError }}>
+      <View style={{flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:16,paddingVertical:8,
+        borderBottomWidth:1,borderColor:palettes[appearance==='Dark'?'dark':'light'].line}}>
+        <Image source={require('../../assets/app-icon-detailed.png')} style={{width:28,height:28,borderRadius:8}}/>
+        <Text style={{flex:1,fontSize:18,fontWeight:'800',color:palettes[appearance==='Dark'?'dark':'light'].ink}}>AnyRyde Driver</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Messages, ${inbox.unread} unread`}
+          onPress={()=>navigation.current?.navigate('Messages')} style={{minWidth:44,minHeight:44,alignItems:'center',justifyContent:'center'}}>
+          <Ionicons name="chatbubbles-outline" size={24} color={palettes[appearance==='Dark'?'dark':'light'].ink}/>
+          {inbox.unread>0&&<View style={{position:'absolute',top:0,right:0,minWidth:18,height:18,borderRadius:9,
+            backgroundColor:palettes[appearance==='Dark'?'dark':'light'].accent,alignItems:'center'}}>
+            <Text style={{color:'#fff',fontSize:11,fontWeight:'700'}}>{inbox.unread>99?'99+':inbox.unread}</Text></View>}
+        </Pressable>
+      </View>
       <NavigationContainer ref={navigation}>
         <Stack.Navigator
           screenOptions={{ headerShown: false, animation: 'none' }}
@@ -201,6 +217,8 @@ function Signed({ s, user, appearance, setAppearance, onSignOutStart, onSignOutE
           {tabs.map((t) => (
             <Stack.Screen key={t} name={t} component={Section} />
           ))}
+          <Stack.Screen name="Messages">{({navigation:nav,route})=><Messages service={s} uid={user.uid} inbox={inbox}
+            initialMessageId={route.params?.messageId} onBack={()=>nav.goBack()} activeRide={data.active}/>}</Stack.Screen>
         </Stack.Navigator>
       </NavigationContainer>
     </Session.Provider>
@@ -239,7 +257,7 @@ export default function DriverApp() {
       <Theme.Provider value={c}>
         <SafeAreaView style={{ flex: 1, backgroundColor: c.bg }}>
           <StatusBar style={dark ? 'light' : 'dark'} />
-          <View
+          {!user && <View
             style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -257,7 +275,7 @@ export default function DriverApp() {
             <Text style={{ fontSize: 18, fontWeight: '800', color: c.ink }}>
               AnyRyde Driver
             </Text>
-          </View>
+          </View>}
           {err ? (
             <Type kind="error">{err}</Type>
           ) : user === undefined ? (

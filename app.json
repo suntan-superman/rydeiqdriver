@@ -97,6 +97,10 @@
     },
     "plugins": [
       "./plugins/withAndroidManifestFix.js",
+      ["expo-speech-recognition", {
+        "microphonePermission": "Allow AnyRyde Driver to dictate a message while the app is open.",
+        "speechRecognitionPermission": "Allow AnyRyde Driver to transcribe your dictated message."
+      }],
       [
         "expo-notifications",
         {

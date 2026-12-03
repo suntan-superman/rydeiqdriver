@@ -83,9 +83,9 @@ export function usePush(s, navigation, refresh, report) {
       seen.add(id);
       if (seen.size > 100) seen.clear();
       callbacks.current.refresh();
-      const tab = data.type === 'request' || data.type === 'bid' ? 'Requests' : data.type === 'account' ? 'Account' : 'Home';
+      const tab = data.type === 'admin_message' ? 'Messages' : data.type === 'request' || data.type === 'bid' ? 'Requests' : data.type === 'account' ? 'Account' : 'Home';
       const navigate = (attempt = 0) => {
-        if (navigation.current?.isReady()) navigation.current.navigate(tab, data.rideId ? { rideId: data.rideId } : undefined);
+        if (navigation.current?.isReady()) navigation.current.navigate(tab, data.messageId ? {messageId:data.messageId} : data.rideId ? { rideId: data.rideId } : undefined);
         else if (attempt < 10) setTimeout(() => navigate(attempt + 1), 250);
       };
       navigate();
