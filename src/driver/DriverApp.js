@@ -192,13 +192,14 @@ function Section({ navigation, route }) {
 function Signed({ s, user, appearance, setAppearance, onSignOutStart, onSignOutError }) {
   const data = useDriver(s, user.uid);
   const navigation = useRef(null);
+  const [conversationOpen,setConversationOpen]=useState(false);
   usePush(s, navigation, data.refresh, data.M);
   const inbox=useMessageInbox(s,user.uid);
   useMessageAnnouncements(inbox,data.profile?.online===true,!!data.active);
   useRiderAnnouncements(s,user.uid,data.active?.id,data.profile?.online===true);
   return (
     <Session.Provider value={{ data, appearance, setAppearance, onSignOutStart, onSignOutError }}>
-      <View style={{flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:16,paddingVertical:8,
+      {!conversationOpen&&<View style={{flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:16,paddingVertical:8,
         borderBottomWidth:1,borderColor:palettes[appearance==='Dark'?'dark':'light'].line}}>
         <Image source={require('../../assets/app-icon-detailed.png')} style={{width:28,height:28,borderRadius:8}}/>
         <Text style={{flex:1,fontSize:18,fontWeight:'800',color:palettes[appearance==='Dark'?'dark':'light'].ink}}>AnyRyde Driver</Text>
@@ -209,8 +210,8 @@ function Signed({ s, user, appearance, setAppearance, onSignOutStart, onSignOutE
             backgroundColor:palettes[appearance==='Dark'?'dark':'light'].accent,alignItems:'center'}}>
             <Text style={{color:'#fff',fontSize:11,fontWeight:'700'}}>{inbox.unread>99?'99+':inbox.unread}</Text></View>}
         </Pressable>
-      </View>
-      <NavigationContainer ref={navigation}>
+      </View>}
+      <NavigationContainer ref={navigation} onStateChange={()=>{if(navigation.current?.getCurrentRoute()?.name!=='Messages')setConversationOpen(false);}}>
         <Stack.Navigator
           screenOptions={{ headerShown: false, animation: 'none' }}
         >
@@ -218,7 +219,7 @@ function Signed({ s, user, appearance, setAppearance, onSignOutStart, onSignOutE
             <Stack.Screen key={t} name={t} component={Section} />
           ))}
           <Stack.Screen name="Messages">{({navigation:nav,route})=><Messages service={s} uid={user.uid} inbox={inbox}
-            initialMessageId={route.params?.messageId} onBack={()=>nav.goBack()} activeRide={data.active}/>}</Stack.Screen>
+            initialMessageId={route.params?.messageId} onBack={()=>nav.goBack()} onConversationChange={setConversationOpen} activeRide={data.active}/>}</Stack.Screen>
         </Stack.Navigator>
       </NavigationContainer>
     </Session.Provider>
