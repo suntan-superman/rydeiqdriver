@@ -92,8 +92,9 @@ async function handle(input,context) {
     if (!validId(input.messageId) || !text(input.body)) fail('invalid-argument','Enter a reply.');
     const parent = db().collection('driverInbox').doc(uid).collection('messages').doc(input.messageId);
     if (!(await parent.get()).exists) fail('permission-denied','Message unavailable.');
-    const ref = parent.collection('replies').doc();
-    await ref.create({body:input.body.trim(),from:uid,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    const ref = parent.collection('replies').doc(validId(input.key)?uid+'-'+input.key:db().collection('_ids').doc().id);
+    try { await ref.create({body:input.body.trim(),from:uid,createdAt:admin.firestore.FieldValue.serverTimestamp()}); }
+    catch (e) { if (e.code===6 || e.code==='already-exists') return {id:ref.id,duplicate:true}; throw e; }
     await parent.update({lastReplyAt:admin.firestore.FieldValue.serverTimestamp(),lastMessageAt:admin.firestore.FieldValue.serverTimestamp(),
       lastBody:input.body.trim(),replyCount:admin.firestore.FieldValue.increment(1),readAt:admin.firestore.FieldValue.serverTimestamp()});
     return {id:ref.id};
@@ -159,9 +160,10 @@ async function handle(input,context) {
     const parent=db().collection('driverInbox').doc(input.driverId).collection('messages').doc(input.messageId);
     const driverMessage=await parent.get();
     if (!driverMessage.exists) fail('not-found','Conversation unavailable.');
-    const ref=parent.collection('replies').doc();
-    await ref.create({body:input.body.trim(),from:'AnyRyde Operations',adminId:uid,
-      createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    const ref=parent.collection('replies').doc(validId(input.key)?uid+'-'+input.key:db().collection('_ids').doc().id);
+    try { await ref.create({body:input.body.trim(),from:'AnyRyde Operations',adminId:uid,
+      createdAt:admin.firestore.FieldValue.serverTimestamp()}); }
+    catch (e) { if (e.code===6 || e.code==='already-exists') return {id:ref.id,duplicate:true}; throw e; }
     await parent.update({lastBody:input.body.trim(),lastMessageAt:admin.firestore.FieldValue.serverTimestamp(),
       readAt:null,archived:driverMessage.get('muted')===true,deleted:false,
       replyCount:admin.firestore.FieldValue.increment(1)});

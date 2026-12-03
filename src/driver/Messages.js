@@ -108,8 +108,9 @@ export default function Messages({service,uid,inbox,initialMessageId,onBack,acti
   }
   async function send(){
     const body=draft.trim();if(!body||busy||!selected)return;
-    setBusy(true);setPending({body,status:'sending'});setError('');
-    try{await service.communication({op:'reply',messageId:selected,body});
+    const key=pending?.body===body?pending.key:Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+    setBusy(true);setPending({body,key,status:'sending'});setError('');
+    try{await service.communication({op:'reply',messageId:selected,body,key});
       setDraft('');setDictated(false);setPending(null);
       setThread(await service.communication({op:'threadDriver',messageId:selected}));
     }catch(e){setPending({body,status:'failed'});setError(e.message||'Message was not sent.');}
