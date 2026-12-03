@@ -140,7 +140,14 @@ async function handle(input,context) {
   }
   if (input.op==='history') {
     const rows = await db().collection('opsAdminCommunications').orderBy('createdAt','desc').limit(100).get();
-    return rows.docs.map(doc=>({id:doc.id,...doc.data(),createdAt:doc.get('createdAt')?.toMillis() || null}));
+    const ids=[...new Set(rows.docs.flatMap(doc=>doc.get('recipientNames')?[]:doc.get('recipientIds') || []))].filter(validId).slice(0,100);
+    const profiles=ids.length?await db().getAll(...ids.map(id=>db().doc('driverDiscovery/'+id))):[];
+    const unknown=profiles.filter(doc=>!doc.get('publicName')&&!doc.get('displayName')).map(doc=>doc.id);
+    const applications=unknown.length?await db().getAll(...unknown.map(id=>db().doc('driverApplications/'+id))):[];
+    const applicationNames=Object.fromEntries(applications.map(doc=>[doc.id,doc.get('webApplication.fields.name')||doc.get('displayName')||'Driver']));
+    const names=Object.fromEntries(profiles.map(doc=>[doc.id,doc.get('publicName') || doc.get('displayName') || applicationNames[doc.id] || 'Driver']));
+    return rows.docs.map(doc=>({id:doc.id,...doc.data(),recipientNames:doc.get('recipientNames')||Object.fromEntries((doc.get('recipientIds')||[])
+      .map(id=>[id,names[id]||'Driver'])),createdAt:doc.get('createdAt')?.toMillis() || null}));
   }
   if (input.op==='thread') {
     if (!validId(input.messageId) || !validId(input.driverId)) fail('invalid-argument','Select a message.');
@@ -192,7 +199,8 @@ async function handle(input,context) {
   if (existing.exists) return {id:messageRef.id,recipientCount:existing.get('recipientCount'),duplicate:true};
   const batch=db().batch();
   batch.create(messageRef,{body:input.body.trim(),target:input.target,channels,
-    recipientCount:users.length,recipientIds:users.map(user=>user.uid),smsRecipientCount:deliverable.length,
+    recipientCount:users.length,recipientIds:users.map(user=>user.uid),
+    recipientNames:Object.fromEntries(users.map(user=>[user.uid,user.name])),smsRecipientCount:deliverable.length,
     estimatedSmsCostCents:sms.estimatedCostCents,createdBy:uid,
     createdAt:admin.firestore.FieldValue.serverTimestamp(),status:'queued'});
   for (const user of users) batch.create(db().collection('driverInbox').doc(user.uid).collection('messages').doc(messageRef.id),{
