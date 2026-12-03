@@ -157,14 +157,17 @@ async function handle(input,context) {
     const original=await db().collection('opsAdminCommunications').doc(input.messageId).get();
     if (!original.exists || !(original.get('recipientIds') || []).includes(input.driverId)) fail('not-found','Conversation unavailable.');
     const parent=db().collection('driverInbox').doc(input.driverId).collection('messages').doc(input.messageId);
-    if (!(await parent.get()).exists) fail('not-found','Conversation unavailable.');
+    const driverMessage=await parent.get();
+    if (!driverMessage.exists) fail('not-found','Conversation unavailable.');
     const ref=parent.collection('replies').doc();
     await ref.create({body:input.body.trim(),from:'AnyRyde Operations',adminId:uid,
       createdAt:admin.firestore.FieldValue.serverTimestamp()});
     await parent.update({lastBody:input.body.trim(),lastMessageAt:admin.firestore.FieldValue.serverTimestamp(),
-      readAt:null,archived:false,deleted:false,replyCount:admin.firestore.FieldValue.increment(1)});
-    await sendEvent('admin-reply:'+ref.id,input.driverId,'driver','Message from AnyRyde Operations',
-      input.body.trim().slice(0,110),{type:'admin_message',messageId:input.messageId});
+      readAt:null,archived:driverMessage.get('muted')===true,deleted:false,
+      replyCount:admin.firestore.FieldValue.increment(1)});
+    if (driverMessage.get('muted')!==true) await sendEvent('admin-reply:'+ref.id,input.driverId,'driver',
+      'Message from AnyRyde Operations',input.body.trim().slice(0,110),
+      {type:'admin_message',messageId:input.messageId});
     return {id:ref.id};
   }
   if (!['preview','send'].includes(input.op) || !text(input.body)) fail('invalid-argument','Enter a message up to 320 characters.');
