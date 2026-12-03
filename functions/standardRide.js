@@ -160,7 +160,8 @@ async function operate(input, context) {
     const outcome=(driverId)=>db.doc('driverDiscovery/'+driverId+'/bidHistory/'+rideId);
     if(operation==='availability'){
       if(typeof input.online!=='boolean'||Object.keys(input).some(k=>!['key','rideId','operation','online'].includes(k)))fail('invalid-argument','Specify only online availability');
-      const [profile,cooldown,application]=await Promise.all([tx.get(profileRef),tx.get(db.doc('driver_cooldowns/'+uid)),tx.get(db.doc('driverApplications/'+uid))]);
+      const [profile,cooldown,application,activeDriver]=await Promise.all([tx.get(profileRef),tx.get(db.doc('driver_cooldowns/'+uid)),tx.get(db.doc('driverApplications/'+uid)),tx.get(db.doc('standardActiveDrivers/'+uid))]);
+      if(!input.online&&activeDriver.exists)fail('failed-precondition','Complete or cancel the active ride before going offline.');
       if(!profile.exists || (input.online && (!dispatchVerified(profile,application)||!(await currentDriver(tx,profile))||cooldown.get('until_ts')?.toMillis()>Date.now())))fail('permission-denied','Dispatch eligibility and a verified vehicle are required');
       tx.update(profileRef,{online:input.online});
       const presenceRef = require('firebase-admin').firestore().doc('opsDriverPresence/' + uid);

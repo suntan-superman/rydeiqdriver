@@ -505,6 +505,8 @@ export function Home({ data: d, navigate }) {
           <Type kind="hint">
             {d.availabilityBusy
               ? 'Updating availability…'
+              : online && trip
+              ? 'Finish or cancel this ride before going offline'
               : !d.s.local
               ? 'Simulated dispatch disabled'
               : eligible
@@ -515,7 +517,7 @@ export function Home({ data: d, navigate }) {
         <Switch
           accessibilityLabel="Online availability"
           value={online}
-          disabled={!d.s.local || (!online && !eligible) || d.busy}
+          disabled={!d.s.local || (!online && !eligible) || d.busy || (online && !!trip)}
           onValueChange={async value => {
             if (!(await d.send('availability', key(), { online: value }))) return;
             if (!value) { await stopBackgroundLocation().catch(() => {}); return; }

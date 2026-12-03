@@ -68,6 +68,7 @@ export function useDriver(s, uid) {
   const settlements = usePersonalRecords(s,'settlements',uid,generation);
   const [issues, setIssues] = useState({});
   const lock = useRef(false),
+    suppressOffersError = useRef(true),
     offersFor = useRef(''),
     pendingRef = useRef(null),
     appKey = 'ar05:' + uid,
@@ -125,7 +126,7 @@ export function useDriver(s, uid) {
       ),
       onSnapshot(
         doc(db, 'driverDiscovery', uid),
-        (snap) => {P(snap.data() || {});setIssues(i=>({...i,dispatch:''}));},
+        (snap) => {const next=snap.data()||{};suppressOffersError.current=next.online!==true;P(next);setIssues(i=>({...i,dispatch:''}));},
         fail('dispatch',()=>P(null)),
       ),
       listen(
@@ -148,8 +149,9 @@ export function useDriver(s, uid) {
       return onSnapshot(
         collection(local.db, 'driverDiscovery', uid, 'offers'),
         (v) => {O(v.docs.map((d) => ({ id: d.id, ...d.data() })));setIssues(i=>({...i,offers:''}));},
-        (e) => {O([]);setIssues(i=>({...i,offers:e.message}));},
+        (e) => {O([]);setIssues(i=>({...i,offers:suppressOffersError.current?'':e.message}));},
       );
+    O([]);setIssues(i=>i.offers?({...i,offers:''}):i);
   }, [uid, local, profile?.online, profile?.eligible, generation]);
   async function save(values) {
     const fields = Object.fromEntries(Object.entries(values).filter(([k]) => ['efficiency','price','wearCentsPerMile'].includes(k)));
@@ -166,16 +168,22 @@ export function useDriver(s, uid) {
     if (!settings) { M('Loading driver settings. Try again in a moment.'); return false; }
     if (lock.current) { M('Another ride action is still processing.'); return false; }
     if (operation === 'availability' && !retry) {
+      if(extra.online===false && rides.some(ride=>ride.driverId===uid && ['awarded','en_route','arrived','in_progress'].includes(ride.status))){
+        M('Complete or cancel the active ride before going offline.');return false;
+      }
       lock.current = true;
       B(true);
       setAvailabilityBusy(true);
       M('Updating availability…');
+      if(extra.online===false)suppressOffersError.current=true;
       try {
         await local.send({ operation, rideId, key: key(), ...extra });
+        if(extra.online===false){O([]);setIssues(i=>({...i,offers:''}));}
         M('');
         return true;
       } catch (e) {
-        M('Could not confirm availability. Check the status above and try the switch again.');
+        suppressOffersError.current=profile?.online!==true;
+        M(e.code==='functions/failed-precondition'?e.message:'Could not confirm availability. Check the status above and try the switch again.');
         return false;
       } finally {
         lock.current = false;

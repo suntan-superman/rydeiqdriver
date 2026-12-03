@@ -67,6 +67,7 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
     ['Sign out', 'log-out-outline'],
   ];
   const logout = async () => {
+    if(d.active){onSignOutError('Complete or cancel the active ride before signing out.');return;}
     onSignOutStart();
     try {
       if (d.s.local && d.profile?.online)
