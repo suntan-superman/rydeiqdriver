@@ -452,29 +452,60 @@ async function operate(input, context) {
         if (!bid || bid.revision !== input.revision || winner === ride.driverId)
           fail('failed-precondition','Select a current replacement offer.');
         if (ride.paymentMethod === 'stripe-test' && ride.stripeIntentId)
-          fail('failed-precondition','The existing test authorization must be released before changing drivers.');
+          fail('failed-precondition','Use the test payment replacement flow to release the previous authorization first.');
         const material = bid.quote.totalCents !== ride.acceptedBid.quote.totalCents ||
           bid.quote.serviceCategory !== ride.acceptedBid.quote.serviceCategory;
         if (material && input.approveMaterialChange !== true)
           fail('failed-precondition','Review and explicitly approve the changed fare before switching drivers.');
         const winnerProfile = await eligibleDriver(winner);
+        let replacementIntentId = null, originalIntentId = ride.stripeIntentId || null,
+          recoveryRef = null, replacementStoredRef = null, replacementStored = null, replacementAccountId = null;
         if (ride.paymentMethod === 'stripe-test') {
-          const stored = await tx.get(db.doc('stripeTestReservations/'+rideId));
-          if (!stored.exists || stored.get('riderId')!==uid || stored.get('driverId')!==winner ||
-              stored.get('revision')!==bid.revision || !stored.get('connectedAccountId'))
+          const storedRef = db.doc('stripeTestReservations/'+rideId);
+          const stored = await tx.get(storedRef);
+          replacementStoredRef = storedRef;
+          replacementStored = stored;
+          if (!stored.exists || stored.get('riderId')!==uid)
+            fail('failed-precondition','Test payment reservation record is unavailable.');
+          recoveryRef = db.doc('stripeTestReservationRecoveries/'+rideId);
+          const recovery = await tx.get(recoveryRef);
+          if (recovery.exists) {
+            replacementIntentId = recovery.get('newIntentId');
+            originalIntentId = recovery.get('previousIntentId') || originalIntentId;
+            if (recovery.get('status') !== 'authorized' ||
+                recovery.get('replacementDriverId') !== winner ||
+                recovery.get('replacementRevision') !== bid.revision ||
+                stored.get('driverId') !== ride.driverId ||
+                !/^pi_[\w]+$/.test(replacementIntentId || ''))
+              fail('failed-precondition','Replacement test authorization is not ready.');
+            const authorization = await tx.get(db.doc('stripeTestAuthorizations/'+replacementIntentId));
+            if (!authorization.exists || authorization.get('status') !== 'authorized' ||
+                authorization.get('driverId') !== winner || authorization.get('rideId') !== rideId ||
+                authorization.get('amountCents') !== bid.quote.totalCents ||
+                authorization.get('feeCents') !== bid.quote.deductionCents)
+              fail('failed-precondition','Replacement authorization does not match the approved fare.');
+            replacementAccountId = recovery.get('connectedAccountId');
+          } else if (stored.get('driverId') !== winner || stored.get('revision') !== bid.revision ||
+                     !stored.get('connectedAccountId')) {
             fail('failed-precondition','Save the replacement test payment destination before approval.');
+          }
         }
         if ((bid.vehicleGeneration || 0) !== (winnerProfile.get('vehicleGeneration') || 0))
           fail('failed-precondition','The replacement driver changed vehicles. Request a revised offer.');
         const existing = await tx.get(db.collection('rideRequests').where('driverId','==',winner).limit(100));
         if (reservations.conflicts({id:rideId,...ride}, existing.docs.map(doc=>({id:doc.id,...doc.data()})),ride.reservation.policy))
           fail('failed-precondition','This driver has a conflicting reservation. Choose another offer.');
+        if (replacementIntentId) tx.update(replacementStoredRef,{driverId:winner,revision:bid.revision,
+          connectedAccountId:replacementAccountId,intentId:replacementIntentId,
+          authorizationAttempt:(replacementStored.get('authorizationAttempt') || 0) + 1});
         for (const invited of replacement.invitedDrivers)
           tx.delete(db.doc('driverDiscovery/'+invited+'/offers/'+rideId));
         for (const bidder of Object.keys(replacement.bids))
           tx.set(outcome(bidder),{state:bidder===winner?'Awarded':'Not selected',updatedAt:FieldValue.serverTimestamp()},{merge:true});
         update({driverId:winner,acceptedBid:bid,
-          ...(ride.paymentMethod==='stripe-test'?{paymentState:'stripe_test_pending_authorization'}:{}),
+          ...(ride.paymentMethod==='stripe-test'?{
+            paymentState:replacementIntentId?'stripe_test_authorized':'stripe_test_pending_authorization',
+            ...(replacementIntentId?{stripeIntentId:replacementIntentId}:{})}:{}),
           driverDetails:{name:winnerProfile.get('publicName')||null,
             vehicle:winnerProfile.get('publicVehicleLabel')||null,
             plate:winnerProfile.get('publicLicensePlate')||null,
@@ -484,7 +515,21 @@ async function operate(input, context) {
           'reservation.replacement.acceptedAtMs':Date.now(),
           'reservation.replacement.acceptedDriverId':winner,
           'reservation.replacement.passengerApprovedMaterialChange':material,
-          'reservation.paymentReadiness':ride.paymentMethod==='stripe-test'?'pending_authorization':'simulated'});
+          'reservation.paymentReadiness':ride.paymentMethod==='stripe-test'?
+            replacementIntentId?'authorized':'pending_authorization':'simulated'});
+        if (replacementIntentId) tx.update(recoveryRef,{status:'completed',
+          completedAt:FieldValue.serverTimestamp()});
+        tx.create(db.collection('reservationEvents').doc(`${rideId}_replacement_award_${replacement.requestedAtMs}`),{
+          rideId,type:'replacement_awarded',description:material?
+            'Passenger approved a replacement driver and changed fare.':
+            'Passenger approved a replacement driver at the existing fare.',
+          originalDriverId:ride.driverId,replacementDriverId:winner,
+          originalFareCents:ride.acceptedBid.quote.totalCents,
+          replacementFareCents:bid.quote.totalCents,
+          originalFeeVersion:ride.acceptedBid.quote.feeVersion || ride.acceptedBid.quote.policy || null,
+          replacementFeeVersion:bid.quote.feeVersion || bid.quote.policy || null,
+          originalIntentId,replacementIntentId,
+          actor:uid,createdAt:FieldValue.serverTimestamp()});
       } else if (operation === 'accept') {
         if (!owner) fail('permission-denied', 'Rider only');
         const winner = id(input.driverId),

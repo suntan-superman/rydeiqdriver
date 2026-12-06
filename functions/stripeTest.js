@@ -1,12 +1,22 @@
 const admin = require('firebase-admin');
 const {https} = require('firebase-functions');
-const {createHmac, timingSafeEqual} = require('node:crypto');
+const {createHmac, createHash, timingSafeEqual} = require('node:crypto');
 const {testWorkspace, isAccountAdmin} = require('./testWorkspace');
 const {operate} = require('./standardRide');
 
 const fail = (code, message) => { throw new https.HttpsError(code, message); };
 const validId = value => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
 const root = () => admin.firestore().doc('integrationTests/standard');
+const recoveryKey = (rideId, requestedAtMs, driverId, revision, paymentMethodId, sequence) =>
+  createHash('sha256').update(JSON.stringify([rideId, requestedAtMs, driverId,
+    revision, paymentMethodId, sequence])).digest('hex').slice(0,32);
+async function recordRecoveryFailure(rideId, attemptId, type, description) {
+  await root().collection('reservationEvents').doc(`${rideId}_${type}_${attemptId}`).create({
+    rideId,type,description,createdAt:admin.firestore.FieldValue.serverTimestamp(),
+  }).catch(error => {
+    if (error.code !== 6 && error.code !== 'already-exists') throw error;
+  });
+}
 function secret() {
   const key = process.env.STRIPE_TEST_SECRET_KEY;
   if (!key?.startsWith('sk_test_')) fail('failed-precondition', 'Stripe test mode is unavailable.');
@@ -97,6 +107,166 @@ async function connectedStatus(uid) {
   };
   await ref.set({...status, checkedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
   return status;
+}
+async function replaceAuthorizedReservation(input, context, ride, bid, status, savedRef) {
+  const db = admin.firestore(), uid = context.auth.uid, rideId = input.rideId;
+  const rideRef = root().collection('rideRequests').doc(rideId);
+  const recoveryRef = root().collection('stripeTestReservationRecoveries').doc(rideId);
+  const material = bid.quote.totalCents !== ride.get('acceptedBid')?.quote?.totalCents ||
+    bid.quote.serviceCategory !== ride.get('acceptedBid')?.quote?.serviceCategory;
+  if (material && !input.approveMaterialChange)
+    fail('failed-precondition','Review and explicitly approve the changed fare before switching drivers.');
+  const q = bid.quote;
+  if (!Number.isSafeInteger(q.totalCents) || q.totalCents < 50 ||
+      !Number.isSafeInteger(q.deductionCents) || q.deductionCents < 0 || q.deductionCents > q.totalCents)
+    fail('failed-precondition','Invalid replacement fee snapshot.');
+  const claim = await db.runTransaction(async tx => {
+    const [current, stored, prior] = await Promise.all([
+      tx.get(rideRef),tx.get(savedRef),tx.get(recoveryRef)]);
+    const replacement = current.get('reservation')?.replacement;
+    if (prior.get('status') === 'completed' && replacement?.acceptedDriverId === input.driverId &&
+        prior.get('replacementRevision') === input.revision && current.get('riderId') === uid)
+      return {completed:true};
+    if (!current.exists || current.get('riderId') !== uid || current.get('status') !== 'confirmed' ||
+        replacement?.phase !== 'bidding' || replacement.expiresAt <= Date.now() ||
+        replacement.requestedAtMs !== ride.get('reservation').replacement.requestedAtMs ||
+        replacement.bids?.[input.driverId]?.revision !== input.revision ||
+        !stored.exists || stored.get('riderId') !== uid ||
+        !['stripe_test_authorized','stripe_test_pending_replacement','stripe_test_payment_action_required'].includes(current.get('paymentState')))
+      fail('failed-precondition','Reservation or replacement offer changed.');
+    if (prior.exists && ['processing','authorized'].includes(prior.get('status')) &&
+        (prior.get('replacementDriverId') !== input.driverId || prior.get('replacementRevision') !== input.revision ||
+         prior.get('paymentMethodId') !== stored.get('paymentMethodId')))
+      fail('failed-precondition','Another replacement payment attempt is in progress.');
+    if (prior.exists && !['processing','authorized','action_required','cancellation_failed'].includes(prior.get('status')))
+      fail('failed-precondition','Review the current replacement payment state.');
+    if (prior.get('status') === 'processing' && prior.get('leaseUntilMs') > Date.now())
+      fail('aborted','Replacement payment is already in progress. Please wait.');
+    if (prior.get('status') === 'authorized')
+      return {readyToAward:true,attemptId:prior.get('attemptId'),newIntentId:prior.get('newIntentId')};
+    const resume = ['processing','authorized'].includes(prior.get('status'));
+    const sequence = resume ? prior.get('sequence') : (prior.get('sequence') || 0) + 1;
+    const attemptId = resume ? prior.get('attemptId') : recoveryKey(rideId,replacement.requestedAtMs,
+      input.driverId,input.revision,stored.get('paymentMethodId'),sequence);
+    const previousIntentId = current.get('stripeIntentId') || prior.get('previousIntentId');
+    if (!/^pi_[\w]+$/.test(previousIntentId || ''))
+      fail('failed-precondition','Original test authorization reference is unavailable.');
+    tx.set(recoveryRef,{attemptId,sequence,status:'processing',leaseUntilMs:Date.now()+120000,previousIntentId,
+      newIntentId:resume ? prior.get('newIntentId') || null : null,
+      originalDriverId:current.get('driverId'),originalBid:current.get('acceptedBid'),
+      replacementDriverId:input.driverId,replacementRevision:input.revision,
+      paymentMethodId:stored.get('paymentMethodId'),customerId:stored.get('customerId'),
+      replacementQuote:q,connectedAccountId:status.accountId,
+      requestedAtMs:replacement.requestedAtMs,updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+    return {attemptId,previousIntentId,sequence,paymentMethodId:stored.get('paymentMethodId'),
+      customerId:stored.get('customerId')};
+  });
+  if (claim.completed) return {rideId,operation:'acceptReplacement',alreadyAccepted:true};
+  if (claim.readyToAward) return operate({operation:'acceptReplacement',rideId,
+    key:'replacement-'+claim.attemptId,driverId:input.driverId,revision:input.revision,
+    approveMaterialChange:input.approveMaterialChange},context);
+  let previous;
+  try {
+    previous = await api('GET','payment_intents/'+claim.previousIntentId);
+    if (previous.livemode || previous.metadata?.anyryde_ride !== rideId ||
+        !['requires_capture','canceled'].includes(previous.status))
+      fail('failed-precondition','Original authorization cannot be released; no replacement was awarded.');
+    if (previous.status === 'requires_capture')
+      previous = await api('POST','payment_intents/'+claim.previousIntentId+'/cancel',
+        {cancellation_reason:'requested_by_customer'},'anyryde-replacement-release-'+claim.previousIntentId);
+    if (previous.status !== 'canceled') fail('failed-precondition','Original authorization was not released.');
+  } catch (error) {
+    await recoveryRef.set({status:'cancellation_failed',errorCode:error.code || 'stripe_error',
+      updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+    await recordRecoveryFailure(rideId,claim.attemptId,'replacement_release_failed',
+      'Original test authorization could not be released. The original driver remains assigned.').catch(() => {});
+    throw error;
+  }
+  await db.runTransaction(async tx => {
+    const [current, recovery] = await Promise.all([tx.get(rideRef),tx.get(recoveryRef)]);
+    if (recovery.get('attemptId') !== claim.attemptId || current.get('status') !== 'confirmed')
+      fail('failed-precondition','Replacement changed while releasing the authorization.');
+    if (current.get('stripeIntentId') === claim.previousIntentId)
+      tx.update(rideRef,{stripeIntentId:admin.firestore.FieldValue.delete(),
+        paymentState:'stripe_test_pending_replacement','reservation.paymentReadiness':'pending_replacement'});
+    tx.set(root().collection('stripeTestReservationHistory').doc(rideId+'_'+claim.previousIntentId),{
+      rideId,intentId:claim.previousIntentId,driverId:recovery.get('originalDriverId'),
+      quote:recovery.get('originalBid')?.quote || null,status:'canceled_for_replacement',
+      canceledAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+    tx.set(root().collection('stripeTestAuthorizations').doc(claim.previousIntentId),{
+      status:'canceled_for_replacement',canceledAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+  });
+  let intent;
+  try {
+    intent = await api('POST','payment_intents',{amount:q.totalCents,currency:'usd',
+      customer:claim.customerId,payment_method:claim.paymentMethodId,capture_method:'manual',
+      confirm:true,off_session:true,application_fee_amount:q.deductionCents,
+      transfer_data:{destination:status.accountId},metadata:{anyryde_ride:rideId,
+        anyryde_rider:uid,anyryde_driver:input.driverId,anyryde_revision:String(input.revision),
+        anyryde_fee_version:q.feeVersion || q.policy || 'unknown',anyryde_replacement:claim.attemptId}},
+      'anyryde-replacement-authorize-'+claim.attemptId);
+    if (intent.status !== 'requires_capture')
+      fail('failed-precondition','Replacement test payment needs attention; no driver was reassigned.');
+  } catch (error) {
+    if (intent?.id && intent.status !== 'canceled')
+      await api('POST','payment_intents/'+intent.id+'/cancel',{},
+        'anyryde-replacement-failed-void-'+claim.attemptId).catch(() => {});
+    await db.runTransaction(async tx => {
+      const [current,recovery] = await Promise.all([tx.get(rideRef),tx.get(recoveryRef)]);
+      if (recovery.get('attemptId') === claim.attemptId && current.get('status') === 'confirmed') {
+        tx.update(recoveryRef,{status:'action_required',errorCode:error.code || 'payment_failed'});
+        tx.update(rideRef,{paymentState:'stripe_test_payment_action_required',
+          'reservation.paymentReadiness':'action_required'});
+      }
+    });
+    await recordRecoveryFailure(rideId,claim.attemptId,'replacement_payment_action_required',
+      'Replacement test authorization failed after the original hold was released. Passenger payment action is required.').catch(() => {});
+    throw error;
+  }
+  const authRef=root().collection('stripeTestAuthorizations').doc(intent.id);
+  try {
+    await recoveryRef.set({newIntentId:intent.id},{merge:true});
+    await db.runTransaction(async tx => {
+      const [current,recovery] = await Promise.all([tx.get(rideRef),tx.get(recoveryRef)]);
+      if (current.get('status') !== 'confirmed' || recovery.get('attemptId') !== claim.attemptId ||
+          recovery.get('status') !== 'processing' || current.get('reservation')?.replacement?.phase !== 'bidding')
+        fail('failed-precondition','Replacement changed before authorization was saved.');
+      tx.set(authRef,{rideId,riderId:uid,driverId:input.driverId,revision:input.revision,
+        amountCents:q.totalCents,feeCents:q.deductionCents,feeVersion:q.feeVersion || q.policy || 'unknown',
+        status:'authorized',replacementAttemptId:claim.attemptId,
+        authorizedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+      tx.update(recoveryRef,{status:'authorized',newIntentId:intent.id,
+        authorizedAt:admin.firestore.FieldValue.serverTimestamp()});
+    });
+  } catch (error) {
+    await api('POST','payment_intents/'+intent.id+'/cancel',{},
+      'anyryde-replacement-save-void-'+claim.attemptId).catch(() => {});
+    throw error;
+  }
+  try {
+    return await operate({operation:'acceptReplacement',rideId,
+      key:'replacement-'+claim.attemptId,driverId:input.driverId,revision:input.revision,
+      approveMaterialChange:input.approveMaterialChange},context);
+  } catch (error) {
+    const current = await rideRef.get();
+    if (current.get('reservation')?.replacement?.acceptedDriverId === input.driverId &&
+        current.get('stripeIntentId') === intent.id)
+      return {rideId,operation:'acceptReplacement',alreadyAccepted:true};
+    await api('POST','payment_intents/'+intent.id+'/cancel',{},
+      'anyryde-replacement-award-void-'+claim.attemptId).catch(() => {});
+    await db.runTransaction(async tx => {
+      const [latest,recovery] = await Promise.all([tx.get(rideRef),tx.get(recoveryRef)]);
+      if (latest.get('status') === 'confirmed' && recovery.get('attemptId') === claim.attemptId &&
+          latest.get('reservation')?.replacement?.phase === 'bidding') {
+        tx.update(recoveryRef,{status:'action_required',errorCode:'award_failed'});
+        tx.update(rideRef,{paymentState:'stripe_test_payment_action_required',
+          'reservation.paymentReadiness':'action_required'});
+      }
+    });
+    await recordRecoveryFailure(rideId,claim.attemptId,'replacement_award_failed',
+      'Replacement authorization was voided because the driver award failed. Passenger payment action is required.').catch(() => {});
+    throw error;
+  }
 }
 async function authorizeDueReservations() {
   const now = Date.now();
@@ -271,9 +441,14 @@ async function handle(input, context) {
       fail('invalid-argument','Select and approve a replacement offer.');
     const ref=root().collection('rideRequests').doc(input.rideId);
     const ride=await ref.get(), replacement=ride.get('reservation')?.replacement;
+    const recovery = await root().collection('stripeTestReservationRecoveries').doc(input.rideId).get();
+    if (ride.get('riderId') === uid && recovery.get('status') === 'completed' &&
+        replacement?.acceptedDriverId === input.driverId &&
+        recovery.get('replacementRevision') === input.revision)
+      return {rideId:input.rideId,operation:'acceptReplacement',alreadyAccepted:true};
     const bid=replacement?.bids?.[input.driverId];
     if (!ride.exists || ride.get('riderId')!==uid || ride.get('status')!=='confirmed' ||
-        ride.get('paymentMethod')!=='stripe-test' || ride.get('stripeIntentId') ||
+        ride.get('paymentMethod')!=='stripe-test' ||
         replacement?.phase!=='bidding' || replacement.expiresAt<=Date.now() ||
         !bid || bid.revision!==input.revision)
       fail('failed-precondition','Replacement offer or test payment state changed.');
@@ -283,6 +458,8 @@ async function handle(input, context) {
     const old=await savedRef.get();
     if (!old.exists || old.get('riderId')!==uid || old.get('driverId')!==ride.get('driverId'))
       fail('failed-precondition','Original test payment record is unavailable.');
+    if (ride.get('stripeIntentId') || recovery.exists)
+      return replaceAuthorizedReservation(input,context,ride,bid,status,savedRef);
     await savedRef.update({driverId:input.driverId,revision:input.revision,
       connectedAccountId:status.accountId,authorizationAttempt:(old.get('authorizationAttempt')||0)+1});
     try {return await operate({operation:'acceptReplacement',rideId:input.rideId,
@@ -317,8 +494,9 @@ async function handle(input, context) {
         fail('failed-precondition','This reservation does not need a new test card.');
       tx.update(stored.ref,{paymentMethodId:input.paymentMethodId,
         authorizationAttempt:(stored.get('authorizationAttempt') || 0)+1});
-      tx.update(ref,{paymentState:'stripe_test_pending_authorization',
-        'reservation.paymentReadiness':'pending_authorization'});
+      if (ride.get('reservation')?.replacement?.phase !== 'bidding')
+        tx.update(ref,{paymentState:'stripe_test_pending_authorization',
+          'reservation.paymentReadiness':'pending_authorization'});
     });
     return {updated:true};
   }
@@ -402,7 +580,21 @@ async function handle(input, context) {
 
 async function rideChanged(change, context) {
   const before = change.before.data(), after = change.after.data();
-  if (!after?.stripeIntentId || before?.status===after.status) return null;
+  if (before?.status===after?.status) return null;
+  if (after?.status === 'cancelled' && !after.stripeIntentId) {
+    const recoveryRef = root().collection('stripeTestReservationRecoveries').doc(context.params.rideId);
+    const recovery = await recoveryRef.get();
+    const pendingIntentId = recovery.get('newIntentId');
+    if (recovery.exists && pendingIntentId && recovery.get('status') !== 'completed') {
+      const pending = await api('GET','payment_intents/'+pendingIntentId);
+      if (pending.status === 'requires_capture')
+        await api('POST','payment_intents/'+pendingIntentId+'/cancel',{},
+          'anyryde-replacement-cancel-'+pendingIntentId);
+      await recoveryRef.set({status:'cancelled',updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+    }
+    return null;
+  }
+  if (!after?.stripeIntentId) return null;
   const intentId = after.stripeIntentId, rideId = context.params.rideId;
   if (after.status==='completed') {
     const intent = await api('POST','payment_intents/'+intentId+'/capture',{},'anyryde-capture-'+rideId);
@@ -453,17 +645,25 @@ async function webhook(req,res) {
       const rideId = intent.metadata?.anyryde_ride;
       if (validId(rideId)) {
         const current = await api('GET','payment_intents/'+intent.id);
-        const transaction = root().collection('stripeTestTransactions').doc(rideId);
-        const saved = await transaction.get();
-        const terminal = saved.get('status');
-        const status = terminal === 'refunded' ? 'refunded' :
-          current.status === 'succeeded' ? 'captured' :
-          current.status === 'canceled' ? 'void' : current.status;
-        await transaction.set({rideId,mode:'stripe_test',intentId:intent.id,status,
-          amountCents:current.amount_received || 0,
-          updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+        const [ride,saved] = await Promise.all([
+          root().collection('rideRequests').doc(rideId).get(),
+          root().collection('stripeTestTransactions').doc(rideId).get()]);
+        // A canceled authorization from a prior driver must never overwrite
+        // reconciliation for the replacement driver's current PaymentIntent.
+        if (ride.get('stripeIntentId') === intent.id) {
+          const terminal = saved.get('status');
+          const status = terminal === 'refunded' ? 'refunded' :
+            current.status === 'succeeded' ? 'captured' :
+            current.status === 'canceled' ? 'void' : current.status;
+          await root().collection('stripeTestTransactions').doc(rideId).set({rideId,mode:'stripe_test',
+            intentId:intent.id,status,amountCents:current.amount_received || 0,
+            updatedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+        }
       }
-      await ref.create({type:event.type,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+      await ref.create({type:event.type,intentId:intent.id,
+        createdAt:admin.firestore.FieldValue.serverTimestamp()}).catch(error=>{
+        if (error.code !== 6 && error.code !== 'already-exists') throw error;
+      });
     }
   }
   return res.status(200).json({received:true});
