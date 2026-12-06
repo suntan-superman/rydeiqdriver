@@ -98,6 +98,73 @@ async function connectedStatus(uid) {
   await ref.set({...status, checkedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
   return status;
 }
+async function authorizeDueReservations() {
+  const rides = await root().collection('rideRequests').where('status','==','confirmed').limit(200).get();
+  const now = Date.now();
+  for (const doc of rides.docs) {
+    const ride = doc.data(), reservation = ride.reservation;
+    if (reservation && reservation.pickupAtMs > now) {
+      const remaining = reservation.pickupAtMs - now;
+      const notify = require('./notificationDelivery').sendEvent;
+      for (const [label, windowMs] of [['day',86400000],['hour',3600000]]) {
+        if (remaining <= windowMs && remaining > windowMs - 5 * 60000) {
+          const title = label === 'day' ? 'Ride tomorrow' : 'Ride in about an hour';
+          await Promise.allSettled([
+            notify(`reservation:${doc.id}:${label}:rider`,ride.riderId,'rider',title,
+              'Open AnyRyde to review your reservation.',{type:'ride',rideId:doc.id}),
+            notify(`reservation:${doc.id}:${label}:driver`,ride.driverId,'driver',title,
+              'Open AnyRyde to review your upcoming pickup.',{type:'ride',rideId:doc.id}),
+          ]);
+        }
+      }
+    }
+    if (!reservation || ride.paymentMethod !== 'stripe-test' ||
+        ride.paymentState !== 'stripe_test_pending_authorization' ||
+        reservation.pickupAtMs - now > (reservation.policy?.paymentLeadMinutes ?? 120) * 60000 ||
+        reservation.pickupAtMs < now - 3600000) continue;
+    const stored = await root().collection('stripeTestReservations').doc(doc.id).get();
+    if (!stored.exists || stored.get('driverId') !== ride.driverId ||
+        stored.get('riderId') !== ride.riderId || stored.get('revision') !== ride.acceptedBid?.revision) continue;
+    let intent;
+    try {
+      const q = ride.acceptedBid.quote;
+      intent = await api('POST','payment_intents',{amount:q.totalCents,currency:'usd',
+        customer:stored.get('customerId'),payment_method:stored.get('paymentMethodId'),
+        capture_method:'manual',confirm:true,off_session:true,
+        application_fee_amount:q.deductionCents,
+        transfer_data:{destination:stored.get('connectedAccountId')},
+        metadata:{anyryde_ride:doc.id,anyryde_rider:ride.riderId,anyryde_driver:ride.driverId,
+          anyryde_revision:String(ride.acceptedBid.revision),anyryde_fee_version:q.feeVersion || q.policy || 'unknown'}},
+        'anyryde-reservation-'+doc.id+'-'+(stored.get('authorizationAttempt') || 0));
+      if (intent.status !== 'requires_capture') throw Error('Test card requires payment attention.');
+      await root().collection('stripeTestAuthorizations').doc(intent.id).set({rideId:doc.id,
+        riderId:ride.riderId,driverId:ride.driverId,revision:ride.acceptedBid.revision,
+        amountCents:q.totalCents,feeCents:q.deductionCents,status:'authorized',
+        authorizedAt:admin.firestore.FieldValue.serverTimestamp()},{merge:true});
+      await admin.firestore().runTransaction(async tx => {
+        const current = await tx.get(doc.ref);
+        if (current.get('status') === 'confirmed' && !current.get('stripeIntentId'))
+          tx.update(doc.ref,{stripeIntentId:intent.id,paymentState:'stripe_test_authorized',
+            'reservation.paymentReadiness':'authorized'});
+      });
+      const current = await doc.ref.get();
+      if (current.get('stripeIntentId') !== intent.id)
+        await api('POST','payment_intents/'+intent.id+'/cancel',{},'anyryde-reservation-void-'+doc.id);
+    } catch (error) {
+      console.warn('Scheduled test authorization failed', {rideId:doc.id,code:error.code || 'provider_error'});
+      const current = await doc.ref.get().catch(() => null);
+      if (current?.get('stripeIntentId') === intent?.id) continue;
+      if (intent?.status === 'requires_capture')
+        await api('POST','payment_intents/'+intent.id+'/cancel',{},
+          'anyryde-reservation-void-'+doc.id).catch(() => {});
+      if (current?.get('status') === 'confirmed' && current.get('paymentState') === 'stripe_test_pending_authorization')
+        await doc.ref.update({paymentState:'stripe_test_payment_action_required',
+          'reservation.paymentReadiness':'action_required'}).catch(() => {});
+    }
+  }
+  return null;
+}
+
 async function handle(input, context) {
   if (!context.auth) fail('unauthenticated','Sign in first.');
   const uid = context.auth.uid;
@@ -175,6 +242,62 @@ async function handle(input, context) {
     const ephemeral = await api('POST','ephemeral_keys',{customer:customerId});
     return {intentId:intent.id,clientSecret:intent.client_secret,customerId,
       ephemeralKey:ephemeral.secret};
+  }
+  if (input.op === 'reserveAward') {
+    if (role !== 'rider' || !validId(input.rideId) || !validId(input.driverId) ||
+        !Number.isSafeInteger(input.revision) || !/^pm_[\w]+$/.test(input.paymentMethodId || ''))
+      fail('invalid-argument','Select a saved test card and a valid offer.');
+    const ride = await root().collection('rideRequests').doc(input.rideId).get();
+    const bid = ride.get('bids')?.[input.driverId];
+    if (!ride.exists || ride.get('riderId') !== uid || !ride.get('reservation') ||
+        ride.get('status') !== 'bidding' || ride.get('expiresAt') <= Date.now() ||
+        !bid || bid.revision !== input.revision)
+      fail('failed-precondition','Reservation offer changed or closed.');
+    const saved = await root().collection('stripeTestCustomers').doc(uid).get();
+    if (!saved.exists) fail('failed-precondition','Save a Stripe test card first.');
+    const method = await api('GET','payment_methods/'+input.paymentMethodId);
+    if (method.customer !== saved.get('customerId') || method.type !== 'card')
+      fail('permission-denied','This test card is not saved to your account.');
+    const driver = await connectedStatus(input.driverId);
+    if (driver.status !== 'ready') fail('failed-precondition','Driver test payouts are not ready.');
+    const reservation = root().collection('stripeTestReservations').doc(input.rideId);
+    await reservation.set({riderId:uid,driverId:input.driverId,revision:input.revision,
+      paymentMethodId:input.paymentMethodId,customerId:saved.get('customerId'),
+      connectedAccountId:driver.accountId,mode:'test',createdAt:admin.firestore.FieldValue.serverTimestamp()});
+    try { return await operate({operation:'accept',rideId:input.rideId,
+        key:'reserve-'+input.driverId+'-'+input.revision,driverId:input.driverId,
+        revision:input.revision,paymentMethod:'stripe-test'},context); }
+    catch (error) {
+      await admin.firestore().runTransaction(async tx => {
+        const [currentRide, stored] = await Promise.all([tx.get(ride.ref), tx.get(reservation)]);
+        if (currentRide.get('status') === 'bidding' && stored.get('riderId') === uid &&
+            stored.get('driverId') === input.driverId && stored.get('revision') === input.revision)
+          tx.delete(reservation);
+      }).catch(() => {});
+      throw error;
+    }
+  }
+  if (input.op === 'reservationPaymentMethod') {
+    if (role !== 'rider' || !validId(input.rideId) || !/^pm_[\w]+$/.test(input.paymentMethodId || ''))
+      fail('invalid-argument','Select a saved test card.');
+    const ref = root().collection('rideRequests').doc(input.rideId);
+    const saved = await root().collection('stripeTestCustomers').doc(uid).get();
+    if (!saved.exists) fail('failed-precondition','Save a Stripe test card in Wallet first.');
+    const method = await api('GET','payment_methods/'+input.paymentMethodId);
+    if (method.customer !== saved.get('customerId') || method.type !== 'card')
+      fail('permission-denied','This test card is not saved to your account.');
+    await admin.firestore().runTransaction(async tx => {
+      const [ride, stored] = await Promise.all([tx.get(ref), tx.get(root().collection('stripeTestReservations').doc(input.rideId))]);
+      if (!ride.exists || ride.get('riderId') !== uid || ride.get('status') !== 'confirmed' ||
+          ride.get('paymentMethod') !== 'stripe-test' || ride.get('paymentState') !== 'stripe_test_payment_action_required' ||
+          !stored.exists || stored.get('riderId') !== uid || ride.get('stripeIntentId'))
+        fail('failed-precondition','This reservation does not need a new test card.');
+      tx.update(stored.ref,{paymentMethodId:input.paymentMethodId,
+        authorizationAttempt:(stored.get('authorizationAttempt') || 0)+1});
+      tx.update(ref,{paymentState:'stripe_test_pending_authorization',
+        'reservation.paymentReadiness':'pending_authorization'});
+    });
+    return {updated:true};
   }
   if (input.op === 'commitAward') {
     if (role !== 'rider' || !validId(input.rideId) || !validId(input.driverId) ||
@@ -322,4 +445,4 @@ async function webhook(req,res) {
   }
   return res.status(200).json({received:true});
 }
-module.exports = {api,handle,rideChanged,webhook};
+module.exports = {api,handle,rideChanged,webhook,authorizeDueReservations};

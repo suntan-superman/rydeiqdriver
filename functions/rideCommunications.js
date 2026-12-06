@@ -5,7 +5,7 @@ const {sendEvent} = require('./notificationDelivery');
 const error = (code, message) => { throw new https.HttpsError(code, message); };
 const validId = value => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
 const root = () => admin.firestore().doc('integrationTests/standard');
-const active = ['awarded', 'en_route', 'arrived', 'in_progress'];
+const active = ['confirmed', 'awarded', 'en_route', 'arrived', 'in_progress'];
 
 async function participant(rideId, uid) {
   if (!validId(rideId)) error('invalid-argument', 'Invalid ride.');

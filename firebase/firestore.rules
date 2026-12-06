@@ -1,0 +1,94 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owns(uid) { return signedIn() && request.auth.uid == uid; }
+    function operationsAdmin() { return signedIn() &&
+      (request.auth.token.get('admin', false) == true ||
+       request.auth.token.get('anyrydeTestRole', '') == 'admin' ||
+       get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') in ['admin', 'super_admin']); }
+    match /opsDriverPresence/{uid} { allow get, list: if operationsAdmin(); }
+    match /driverInbox/{uid}/messages/{messageId} {
+      allow get, list: if owns(uid);
+      match /replies/{replyId} { allow get, list: if owns(uid); }
+    }
+    function participant(d) {
+      return owns(d.get('riderId', d.get('userId',''))) || owns(d.get('driverId', '')) ||
+        owns(d.get('acceptedDriver', {}).get('driverId', ''));
+    }
+    function dispatcher(org) {
+      return signedIn() && org is string && org.size() > 0 &&
+        get(/databases/$(database)/documents/organizations/$(org)/members/$(request.auth.uid)).data.role in ['dispatcher','org_admin'] &&
+        get(/databases/$(database)/documents/organizations/$(org)/members/$(request.auth.uid)).data.active == true;
+    }
+    match /users/{uid} {
+      allow get: if owns(uid);
+      allow create: if owns(uid) && request.resource.data.keys().hasOnly(['displayName','firstName','lastName']);
+      allow update: if owns(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName','firstName','lastName']);
+    }
+    match /users/{uid}/preferences/{setting} {
+      allow read, write: if owns(uid);
+    }
+    match /driverApplications/{uid} {
+      allow get: if owns(uid);
+      allow create: if owns(uid) && request.resource.data.status == 'pending' &&
+        request.resource.data.keys().hasOnly(['status','displayName','contactPhone']);
+      allow update: if owns(uid) && resource.data.status in ['pending','draft'] &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName','contactPhone']);
+    }
+    // Only trusted producers populate these projections. Never copy private documents here.
+    match /driverCards/{uid} { allow read: if signedIn(); }
+    match /driverDiscovery/{uid}/offers/{rideId} { allow read: if owns(uid) &&
+      get(/databases/$(database)/documents/driverDiscovery/$(uid)).data.eligible == true; }
+    match /organizations/{org}/availability/{slot} { allow read: if dispatcher(org); }
+    match /rideRequests/{rideId} {
+      allow read: if participant(resource.data);
+
+    }
+    match /rides/{rideId} { allow read: if participant(resource.data); }
+    match /medicalAppointments/{id} { allow read: if false; }
+    match /medicalRideSchedule/{id} { allow read: if false; }
+    match /scheduledRides/{id} {
+      allow read: if
+        (!('organizationId' in resource.data) && participant(resource.data));
+    }
+    match /notifications/{id} {
+      // Historical medical notifications can contain patient details before assignment.
+      allow read: if owns(resource.data.userId) && resource.data.get('type','') != 'medical_ride_request';
+      allow update: if owns(resource.data.userId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+        request.resource.data.read is bool;
+    }
+    match /earnings/{id} { allow read: if owns(resource.data.get('driverId','')); }
+    match /payments/{id} { allow read: if owns(resource.data.get('riderId','')) || owns(resource.data.get('userId','')); }
+    match /driver_cooldowns/{uid} { allow get: if owns(uid); }
+    match /driver_reliability_scores/{id} { allow read: if owns(resource.data.driver_id); }
+    match /bid_eligibility/{id} { allow read: if owns(resource.data.driver_id); }
+    match /fareConfiguration/{id} { allow read: if signedIn(); }
+    match /serviceAreas/{id} { allow read: if signedIn(); }
+    match /integrationTests/standard {
+      function testOwn(uid) {
+        return owns(uid) && (request.auth.token.get('anyrydeTestRole','') in ['rider','driver'] ||
+          get(/databases/$(database)/documents/integrationTests/standard/members/$(uid)).data.role in ['rider','driver']);
+      }
+      match /rideRequests/{id} { allow read: if testOwn(resource.data.riderId) || testOwn(resource.data.get('driverId','')); }
+      match /rideRequests/{id}/messages/{messageId} {
+        allow read: if signedIn() &&
+          (testOwn(get(/databases/$(database)/documents/integrationTests/standard/rideRequests/$(id)).data.riderId) ||
+           testOwn(get(/databases/$(database)/documents/integrationTests/standard/rideRequests/$(id)).data.get('driverId',''))) &&
+          get(/databases/$(database)/documents/integrationTests/standard/rideRequests/$(id)).data.status in
+            ['confirmed','awarded','en_route','arrived','in_progress'];
+      }
+      match /driverDiscovery/{uid} { allow get: if testOwn(uid); }
+      match /driver_reliability_scores/{uid} { allow get: if testOwn(uid); }
+      match /driverDiscovery/{uid}/offers/{id} { allow read: if testOwn(uid) &&
+        get(/databases/$(database)/documents/integrationTests/standard/driverDiscovery/$(uid)).data.eligible == true &&
+        (get(/databases/$(database)/documents/integrationTests/standard/driverDiscovery/$(uid)).data.online == true ||
+         resource.data.get('scheduledPickupAtMs', 0) > 0); }
+      match /driverDiscovery/{uid}/bidHistory/{id} { allow read: if testOwn(uid); }
+      match /paymentPreferences/{uid} { allow get: if testOwn(uid); }
+      match /payments/{id} { allow read: if testOwn(resource.data.riderId); }
+      match /earnings/{id} { allow read: if testOwn(resource.data.driverId); }
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

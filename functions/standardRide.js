@@ -4,6 +4,7 @@ const functions = require('firebase-functions');
 const { FieldValue } = require('firebase-admin/firestore');
 const { createHash } = require('node:crypto');
 const localFuel = require('./localFuel');
+const reservations = require('./reservations');
 const fail = (code, message) => {
   throw new functions.https.HttpsError(code, message);
 };
@@ -197,13 +198,19 @@ async function operate(input, context) {
       number(tripMinutes, 'Invalid trip minutes', 1, 1440);
       const passengerCount=input.passengerCount??1;
       if(!Number.isInteger(passengerCount)||passengerCount<1||passengerCount>4|| (input.serviceType && input.serviceType!=='standard') || (input.vehicleClass && input.vehicleClass!=='standard') || (input.requiredCapabilities && (!Array.isArray(input.requiredCapabilities)||input.requiredCapabilities.length))) fail('invalid-argument','Only standard rides without special requirements are available');
+      const scheduled = input.scheduledPickupAtMs !== undefined;
+      const reservationPolicy = scheduled ? reservations.policy((await tx.get(require('firebase-admin').firestore().doc('appConfig/reservationSettings'))).data()) : null;
+      if (scheduled) {
+        try { reservations.validatePickup(input.scheduledPickupAtMs, reservationPolicy); }
+        catch (error) { fail('invalid-argument', error.message); }
+      }
       const riderClaim=db.doc('standardActiveRiders/'+uid);
-      if ((await tx.get(riderClaim)).exists) fail('failed-precondition','Finish or cancel the active standard ride first');
+      if (!scheduled && (await tx.get(riderClaim)).exists) fail('failed-precondition','Finish or cancel the active standard ride first');
       const preferences = await tx.get(db.doc('paymentPreferences/' + uid));
       const drivers = await tx.get(
         db
           .collection('driverDiscovery')
-          .where('eligible', '==', true).where('online','==',true)
+          .where('eligible', '==', true)
           .limit(100)
       );
       const pickupPoint = input.pickupPoint;
@@ -230,7 +237,7 @@ async function operate(input, context) {
           tx.get(db.doc('driver_cooldowns/' + d.id)),tx.get(db.doc('driverApplications/'+d.id)),
         ]);
         if (
-          dispatchVerified(d,application) && await currentDriver(tx,d) && !active.exists &&
+          dispatchVerified(d,application) && await currentDriver(tx,d) && (scheduled || (d.get('online') === true && !active.exists)) &&
           !(cooldown.get('until_ts')?.toMillis() > Date.now())
         )
           available.push(d);
@@ -246,10 +253,11 @@ async function operate(input, context) {
             passengerMiles,
             tripMinutes,
             expiresAt,
+            ...(scheduled ? { scheduledPickupAtMs: input.scheduledPickupAtMs, timeZone: 'America/Los_Angeles' } : {}),
             ...approach(d.data()),
           });
       }
-      tx.create(riderClaim,{rideId});
+      if (!scheduled) tx.create(riderClaim,{rideId});
       if (saveGuest) {
         const saved = require('firebase-admin').firestore().collection('accountPassengers').doc(uid).collection('entries').doc();
         const { kind, ...details } = passenger;
@@ -275,6 +283,9 @@ async function operate(input, context) {
         passengerMiles,
         tripMinutes,
         passengerCount,
+        ...(scheduled ? {reservation: {pickupAtMs: input.scheduledPickupAtMs,
+          timeZone: 'America/Los_Angeles', policy: reservationPolicy,
+          paymentReadiness: 'simulated', confirmedByDriver: false}} : {}),
         market:'Bakersfield',simulated:true,serviceType: 'standard',
         status: 'bidding',
         version: 1,
@@ -299,10 +310,10 @@ async function operate(input, context) {
           tx.get(db.doc('standardActiveDrivers/' + driverId)),tx.get(db.doc('driverApplications/'+driverId)),
         ]);
         if (
-          !dispatchVerified(profile,application) || !(await currentDriver(tx,profile)) || profile.get('online')!==true || (profile.get('verifiedPassengerSeats')??1)<(ride.passengerCount??1) ||
+          !dispatchVerified(profile,application) || !(await currentDriver(tx,profile)) || (!ride.reservation && profile.get('online')!==true) || (profile.get('verifiedPassengerSeats')??1)<(ride.passengerCount??1) ||
           cooldown.get('until_ts')?.toMillis() > Date.now() ||
           eligibility.get('status') === 'locked_after_cancel' ||
-          active.exists
+          (!ride.reservation && active.exists)
         )
           fail('failed-precondition', 'Driver currently ineligible');
         return profile;
@@ -344,15 +355,23 @@ async function operate(input, context) {
           const manualEfficiency=preferred>=5&&preferred<=150?preferred:(matched?economics.get('manualEfficiency'):null);
           const vehicle = require('./vehicleEconomics').automatic({...profile.data(),...offer.data(),powertrain:profile.get('powertrain')||(matched?economics.get('fuel'):''),manualEfficiency},selection,localFuel.mergePrices(fuel.get('prices')||{},localPrices));
 
-          if (!Number.isFinite(offer.get('pickupMiles')) || !Number.isFinite(offer.get('pickupMinutes')) || offer.get('approachSource')==='Driver profile fallback') {
-            vehicle.pickupMiles = input.approach ? number(input.approach.miles,'Invalid approach miles',0,500) : null;
-            vehicle.pickupMinutes = input.approach ? number(input.approach.minutes,'Invalid approach minutes',0,1440) : null;
-            vehicle.approachSource = input.approach ? 'Driver estimate' : 'Approach unavailable';
+          if (ride.reservation || !Number.isFinite(offer.get('pickupMiles')) || !Number.isFinite(offer.get('pickupMinutes')) || offer.get('approachSource')==='Driver profile fallback') {
+            vehicle.pickupMiles = ride.reservation ? null : input.approach ? number(input.approach.miles,'Invalid approach miles',0,500) : null;
+            vehicle.pickupMinutes = ride.reservation ? null : input.approach ? number(input.approach.minutes,'Invalid approach minutes',0,1440) : null;
+            vehicle.approachSource = ride.reservation ? 'Future approach unknown; partial estimate' : input.approach ? 'Driver estimate' : 'Approach unavailable';
           }
           const now = Date.now();
           const [policy,activity] = await Promise.all([fees.active(tx,db), fees.qualification(tx,db,uid,now)]);
           const fee = fees.calculate(policy,'standard',input.cents,activity,now);
           result.quote = quote(input.cents, ride, vehicle, input.overrides, fee);
+          if (ride.reservation) {
+            const passengerOnly = quote(input.cents, ride,
+              {...vehicle,pickupMiles:0,pickupMinutes:0},input.overrides,fee);
+            result.quote.passengerExpenseCents = passengerOnly.energyCents == null || passengerOnly.wearCents == null
+              ? null : passengerOnly.energyCents + passengerOnly.wearCents;
+            result.quote.passengerEnergyCents = passengerOnly.energyCents;
+            result.quote.passengerWearCents = passengerOnly.wearCents;
+          }
           if(result.quote.estimatedNetCents===null && input.economicsVersion!==2) fail('failed-precondition','Update the driver app to review a partial expense estimate.');
           result.estimateId = createHash('sha256')
             .update(JSON.stringify([uid,rideId,offer.get('revision')||0,ride.expiresAt,result.quote]))
@@ -432,6 +451,19 @@ async function operate(input, context) {
           fail('failed-precondition', 'Offer changed or closed');
         const winnerProfile = await eligibleDriver(winner);
         if((bid.vehicleGeneration||0)!==(winnerProfile.get('vehicleGeneration')||0)) fail('failed-precondition','Driver vehicle changed. Request a revised offer.');
+        if (ride.reservation) {
+          const existing = await tx.get(db.collection('rideRequests').where('driverId', '==', winner).limit(100));
+          if (reservations.conflicts({id:rideId,...ride}, existing.docs.map(doc => ({id:doc.id,...doc.data()})), ride.reservation.policy))
+            fail('failed-precondition','This driver already has a conflicting reservation. Choose another offer.');
+        } else {
+          const upcoming = await tx.get(db.collection('rideRequests').where('driverId', '==', winner).limit(100));
+          const expectedMinutes = ride.tripMinutes + Math.max(0, Number(bid.pickupMinutes) || 0);
+          if (upcoming.docs.some(doc => doc.get('status') === 'confirmed' &&
+              Number.isFinite(doc.get('reservation')?.pickupAtMs) &&
+              reservations.overlaps(Date.now(), expectedMinutes, doc.get('reservation').pickupAtMs,
+                doc.get('tripMinutes') || 0, doc.get('reservation').policy?.bufferMinutes ?? 30)))
+            fail('failed-precondition','This driver has an approaching reservation. Choose another offer.');
+        }
         const selectedMethod=input.paymentMethod??ride.paymentMethod;
         const wallet=await tx.get(db.doc('paymentPreferences/'+uid));
         if(selectedMethod!=='sim-declined' && selectedMethod!=='stripe-test' && wallet.get('methods')&&!wallet.get('methods').includes(selectedMethod))fail('failed-precondition','Select a currently saved payment method');
@@ -440,7 +472,13 @@ async function operate(input, context) {
             'failed-precondition',
             'Simulated payment declined; no driver awarded'
           );
-        if (selectedMethod === 'stripe-test') {
+        if (selectedMethod === 'stripe-test' && ride.reservation) {
+          const saved = await tx.get(db.doc('stripeTestReservations/' + rideId));
+          if (!saved.exists || saved.get('riderId') !== uid || saved.get('driverId') !== winner ||
+              saved.get('revision') !== bid.revision || !/^pm_[\w]+$/.test(saved.get('paymentMethodId') || ''))
+            fail('failed-precondition','Save a Stripe test card before confirming this reservation.');
+        }
+        if (selectedMethod === 'stripe-test' && !ride.reservation) {
           if (!/^pi_[\w]+$/.test(input.stripeIntentId || '')) fail('invalid-argument','Invalid test authorization.');
           const authorization=await tx.get(db.doc('stripeTestAuthorizations/'+input.stripeIntentId));
           if (!authorization.exists || authorization.get('status')!=='authorized' ||
@@ -451,7 +489,7 @@ async function operate(input, context) {
             fail('failed-precondition','Test payment authorization does not match this offer.');
         }
         for(const bidder of Object.keys(ride.bids))tx.set(outcome(bidder),{state:bidder===winner?'Awarded':'Not selected',updatedAt:FieldValue.serverTimestamp()},{merge:true});
-        tx.create(db.doc('standardActiveDrivers/' + winner), { rideId });
+        if (!ride.reservation) tx.create(db.doc('standardActiveDrivers/' + winner), { rideId });
         for (const invited of ride.invitedDrivers)
           tx.delete(db.doc('driverDiscovery/' + invited + '/offers/' + rideId));
         update({
@@ -462,13 +500,19 @@ async function operate(input, context) {
             photo:winnerProfile.get('publicPhotoUrl')||null,
           },
           paymentMethod:selectedMethod,
-          ...(selectedMethod==='stripe-test'?{stripeIntentId:input.stripeIntentId}:{}),
+          ...(selectedMethod==='stripe-test' && !ride.reservation ? {stripeIntentId:input.stripeIntentId} : {}),
+          ...(ride.reservation ? {reservation:{...ride.reservation, confirmedAtMs:Date.now(),
+            paymentReadiness:selectedMethod==='stripe-test'?'pending_authorization':'simulated'}} : {}),
           driverId: winner,
           acceptedBid: bid,
           awardedAt: FieldValue.serverTimestamp(),
-          status: 'awarded',
-          paymentState: selectedMethod==='stripe-test'?'stripe_test_authorized':'simulated_authorized',
+          status: ride.reservation ? 'confirmed' : 'awarded',
+          paymentState: ride.reservation ? selectedMethod==='stripe-test'?'stripe_test_pending_authorization':'simulated_reserved' :
+            selectedMethod==='stripe-test'?'stripe_test_authorized':'simulated_authorized',
         });
+      } else if (operation === 'confirmReservation') {
+        if (!ride.reservation || !assigned || ride.status !== 'confirmed') fail('failed-precondition','No confirmed reservation to acknowledge.');
+        update({'reservation.confirmedByDriver':true,'reservation.driverConfirmedAtMs':Date.now()});
       } else if (operation === 'changeMethod') {
         if (
           !owner ||
@@ -492,8 +536,8 @@ async function operate(input, context) {
             tx.delete(
               db.doc('driverDiscovery/' + invited + '/offers/' + rideId)
             );
-        tx.delete(db.doc('standardActiveRiders/'+ride.riderId));
-        if (assigned || ride.driverId)
+        if (!ride.reservation || !['bidding','confirmed'].includes(ride.status)) tx.delete(db.doc('standardActiveRiders/'+ride.riderId));
+        if ((!ride.reservation || !['bidding','confirmed'].includes(ride.status)) && (assigned || ride.driverId))
           tx.delete(db.doc('standardActiveDrivers/' + ride.driverId));
         update({
           status: operation === 'expire' ? 'expired' : 'cancelled',
@@ -519,12 +563,25 @@ async function operate(input, context) {
         } else {
           const next = {
             awarded: 'en_route',
+            confirmed: 'en_route',
             en_route: 'arrived',
             arrived: 'in_progress',
             in_progress: 'completed',
           }[ride.status];
           if (!next || operation !== next)
             fail('failed-precondition', 'Invalid transition');
+          if (ride.reservation && next === 'en_route') {
+            if (Date.now() < ride.reservation.pickupAtMs - ride.reservation.policy.activationLeadMinutes * 60000)
+              fail('failed-precondition','This reservation is not yet ready for pickup.');
+            if (ride.paymentMethod === 'stripe-test' && ride.paymentState !== 'stripe_test_authorized')
+              fail('failed-precondition','The passenger test payment needs attention before pickup.');
+            const riderClaim=db.doc('standardActiveRiders/'+ride.riderId);
+            const driverClaim=db.doc('standardActiveDrivers/'+uid);
+            if ((await tx.get(riderClaim)).exists || (await tx.get(driverClaim)).exists)
+              fail('failed-precondition','Finish the current ride before starting this reservation.');
+            tx.create(riderClaim,{rideId});
+            tx.create(driverClaim,{rideId});
+          }
           const acceptedEstimate=next==='completed'?(await tx.get(outcome(uid))).get('estimate'):null;
           const changes = { status: next };
           if(next==='completed') changes.completedAt=FieldValue.serverTimestamp();

@@ -75,8 +75,12 @@ function Section({ navigation, route }) {
     name = route.name,
     c = useColors();
   const [now, setNow] = useState(Date.now());
+  const [scheduleView, setScheduleView] = useState('Week');
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 3000); return () => clearInterval(timer); }, []);
   const pendingCount = d.offers.filter(offer => offer.expiresAt > now && offer.submittedCents == null).length;
+  const upcoming = d.rides.filter(ride => ride.reservation && ride.status === 'confirmed')
+    .sort((a,b)=>a.reservation.pickupAtMs-b.reservation.pickupAtMs);
+  const scheduledOffers = d.offers.filter(offer => offer.scheduledPickupAtMs && offer.expiresAt > now);
   return (
     <>
       <IncomingRequest data={d} navigation={navigation} />
@@ -103,13 +107,36 @@ function Section({ navigation, route }) {
           ) : (
             <>
               <Type kind="title">Schedule</Type>
-              <Card>
-                <Type kind="heading">Upcoming commitments</Type>
-                <Type>
-                  Scheduled and recurring dispatch are unavailable for standard
-                  pilot rides.
-                </Type>
-              </Card>
+              <View style={{flexDirection:'row',gap:8}}>{['Day','Week','All'].map(value =>
+                <Pressable key={value} accessibilityRole="button" accessibilityState={{selected:scheduleView===value}}
+                  onPress={()=>setScheduleView(value)} style={{padding:10,borderRadius:8,
+                    backgroundColor:scheduleView===value?c.soft:c.card}}><Type>{value}</Type></Pressable>)}</View>
+              <Type kind="heading">Upcoming confirmed reservations</Type>
+              {upcoming.filter(ride => scheduleView==='All' || ride.reservation.pickupAtMs < now +
+                (scheduleView==='Day'?86400000:7*86400000)).map(ride => <Card key={ride.id}>
+                <Type kind="heading">{new Intl.DateTimeFormat('en-US',{timeZone:ride.reservation.timeZone||'America/Los_Angeles',
+                  dateStyle:'medium',timeStyle:'short'}).format(ride.reservation.pickupAtMs)} Pacific</Type>
+                <Type>{readable(ride.pickup,'Pickup')} → {readable(ride.dropoff,'Destination')}</Type>
+                <Type kind="hint">{ride.passengerCount||1} passenger(s) · {ride.passengerMiles} mi · {ride.tripMinutes} min</Type>
+                <Type>Agreed fare {prices(ride.acceptedBid?.quote?.totalCents)} · payout {prices(ride.acceptedBid?.quote?.payoutCents)}</Type>
+                <Type kind="hint">{ride.reservation.confirmedByDriver?'You confirmed this reservation':'Please confirm this reservation'} · {ride.paymentState?.replaceAll('_',' ')}</Type>
+                {!ride.reservation.confirmedByDriver && <Button secondary title="Confirm reservation" disabled={d.busy}
+                  onPress={()=>d.send('confirmReservation',ride.id)} />}
+                <Button title="Proceed to pickup" disabled={d.busy || now < ride.reservation.pickupAtMs-
+                  (ride.reservation.policy?.activationLeadMinutes||120)*60000}
+                  onPress={async()=>{if(await d.send('en_route',ride.id))navigation.navigate('Home');}} />
+                <Button secondary title="Cancel reservation" disabled={d.busy} onPress={()=>d.send('cancel',ride.id)} />
+              </Card>)}
+              {!upcoming.length && <Type kind="hint">No confirmed reservations yet.</Type>}
+              <Type kind="heading">Open scheduled requests</Type>
+              {scheduledOffers.map(offer=><Card key={offer.id}>
+                <Type>{new Intl.DateTimeFormat('en-US',{timeZone:offer.timeZone||'America/Los_Angeles',
+                  dateStyle:'medium',timeStyle:'short'}).format(offer.scheduledPickupAtMs)} Pacific</Type>
+                <Type kind="hint">{offer.pickupArea} → {offer.destinationArea}</Type>
+                <Button secondary title={offer.submittedCents==null?'Review and bid':'Review your bid'}
+                  onPress={()=>navigation.navigate('Requests',{rideId:offer.id})} />
+              </Card>)}
+              {!scheduledOffers.length && <Type kind="hint">No open scheduled requests.</Type>}
             </>
           )}
           {Object.entries(d.issues)

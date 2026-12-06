@@ -452,6 +452,8 @@ async function operationsData(db, simulation, scoped) {
           [address(d.pickup), address(d.dropoff)].filter(Boolean).join(" → ") ||
           "Route not recorded",
         date: date(d.createdAt || d.timestamp),
+        scheduledPickupAtMs: d.reservation?.pickupAtMs || null,
+        scheduledPickup: d.reservation?.pickupAtMs ? new Date(d.reservation.pickupAtMs).toISOString() : null,
         rider: name(rider) || d.riderInfo?.name || "Rider profile incomplete",
         bookingAccount: d.booking?.name || name(rider) || d.riderInfo?.name || "Rider profile incomplete",
         actualPassenger: d.passenger?.name || d.booking?.name || name(rider) || "Rider profile incomplete",
@@ -467,7 +469,7 @@ async function operationsData(db, simulation, scoped) {
         fare:
           money(d.acceptedBid?.quote?.totalCents) || str(d.finalFare || d.fare),
         payment: isTest
-          ? "Simulated"
+          ? (d.paymentMethod === 'stripe-test' ? friendly(d.paymentState || 'Stripe test pending') : 'Simulated')
           : friendly(d.paymentState || d.paymentStatus) || "Not recorded",
         bids,
         winningBid: money(d.acceptedBid?.quote?.totalCents),
@@ -615,6 +617,22 @@ async function handle(input, context, workspace) {
       ? fixtureRole === "admin"
       : await isAccountAdmin(context.auth);
   if (!authorized) fail("permission-denied", "Administrator access required.");
+  if (input.op === 'operationsReservationPolicy') {
+    const { policy } = require('./reservations');
+    const ref = admin.firestore().doc('appConfig/reservationSettings');
+    if (input.settings === undefined) return policy((await ref.get()).data());
+    const s = input.settings;
+    if (!s || !Number.isInteger(s.minimumNoticeMinutes) || s.minimumNoticeMinutes < 30 || s.minimumNoticeMinutes > 10080 ||
+      !Number.isInteger(s.bookingHorizonDays) || s.bookingHorizonDays < 1 || s.bookingHorizonDays > 180 ||
+      !Number.isInteger(s.bufferMinutes) || s.bufferMinutes < 0 || s.bufferMinutes > 240 ||
+      s.minimumNoticeMinutes >= s.bookingHorizonDays * 1440)
+      fail('invalid-argument', 'Enter a valid notice, booking window and schedule buffer.');
+    const next = { ...policy(), minimumNoticeMinutes: s.minimumNoticeMinutes,
+      bookingHorizonDays: s.bookingHorizonDays, bufferMinutes: s.bufferMinutes };
+    await ref.set({ ...next, updatedBy: context.auth.uid,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return next;
+  }
   if (input.op === 'operationsPickupPolicy') {
     const policy = admin.firestore().doc('appConfig/pickupPolicy');
     if (input.thresholdFeet === undefined) {

@@ -145,7 +145,7 @@ export function useDriver(s, uid) {
     const identity = [uid, local ? 1 : 0, profile?.online ? 1 : 0, profile?.eligible ? 1 : 0].join();
     // Foreground refreshes bump `generation`; keep the visible offers (and open request cards) while resubscribing.
     if (offersFor.current !== identity) { O([]); offersFor.current = identity; }
-    if (local && profile?.online && profile?.eligible)
+    if (local && profile?.eligible)
       return onSnapshot(
         collection(local.db, 'driverDiscovery', uid, 'offers'),
         (v) => {O(v.docs.map((d) => ({ id: d.id, ...d.data() })));setIssues(i=>({...i,offers:''}));},
@@ -237,7 +237,7 @@ export function useDriver(s, uid) {
     }
   }
   const active = rides.find(
-    (t) => !['completed', 'cancelled', 'expired'].includes(t.status),
+    (t) => !['completed', 'cancelled', 'expired', 'confirmed'].includes(t.status),
   );
   useEffect(() => {
     if (!local) return;

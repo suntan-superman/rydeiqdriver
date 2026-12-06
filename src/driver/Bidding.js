@@ -48,7 +48,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
     [minutes, setMinutes] = useState('');
   const [routing, setRouting] = useState('idle');
   const [routeAttempt, retryRoute] = useState(0);
-  const hasRoute = o.approachSource === 'Google driving route';
+  const hasRoute = !!o.scheduledPickupAtMs || o.approachSource === 'Google driving route';
   const functions = d.s.local?.fn;
   useEffect(() => {
     if (!open || hasRoute || !functions) return;
@@ -73,8 +73,8 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
       active = false;
     };
   }, [open, hasRoute, functions, o.id, routeAttempt]);
-  const needsApproach =
-    o.approachSource === 'Driver profile fallback' || !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes);
+  const needsApproach = !o.scheduledPickupAtMs &&
+    (o.approachSource === 'Driver profile fallback' || !Number.isFinite(o.pickupMiles) || !Number.isFinite(o.pickupMinutes));
   const approach = useMemo(
     () =>
       needsApproach && miles.trim() && minutes.trim()
@@ -183,7 +183,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
   const c = useColors();
   const pickup = readable(o.pickupArea, 'Pickup area unavailable'),
     destination = readable(o.destinationArea, 'Destination area unavailable');
-  const route = needsApproach
+  const route = o.scheduledPickupAtMs ? 'Future pickup approach unknown · costs provisional' : needsApproach
     ? 'Pickup estimate unavailable'
     : o.pickupMeters === 0 && o.pickupMinutes === 0
       ? 'Already at pickup · Google route'
@@ -208,6 +208,8 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
   };
   return (
     <Card>
+      {o.scheduledPickupAtMs && <Type kind="hint">Scheduled · {new Intl.DateTimeFormat('en-US',
+        {timeZone:o.timeZone||'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'}).format(o.scheduledPickupAtMs)} Pacific</Type>}
       <Type kind="heading">{pickup}</Type>
       {o.bookedForOther && <Type kind="hint">Booked for another passenger</Type>}
       <Type>{destination}</Type>
@@ -224,9 +226,11 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
       <Type kind="hint">
         Operating cost ·{' '}
         {q
-          ? (q.energyCents==null ? (q.efficiency==null ? 'Select your vehicle in Account for fuel cost' : 'Partial estimate') : prices(q.energyCents + q.wearCents))
+          ? (o.scheduledPickupAtMs && q.passengerExpenseCents!=null ? prices(q.passengerExpenseCents)+' passenger trip only; approach excluded' :
+            q.energyCents==null ? (q.efficiency==null ? 'Select your vehicle in Account for fuel cost' : 'Partial estimate') : prices(q.energyCents + q.wearCents))
           : o.costEstimate
-            ? (o.costEstimate.energyCents==null ? 'Partial estimate' : prices(o.costEstimate.energyCents + o.costEstimate.wearCents))
+            ? (o.scheduledPickupAtMs && o.costEstimate.passengerExpenseCents!=null ? prices(o.costEstimate.passengerExpenseCents)+' passenger trip only; approach excluded' :
+              o.costEstimate.energyCents==null ? 'Partial estimate' : prices(o.costEstimate.energyCents + o.costEstimate.wearCents))
             : error
               ? 'Estimate unavailable · tap Review and bid'
               : needsApproach
@@ -262,6 +266,8 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                 contentContainerStyle={{ gap: 8, paddingBottom: 16 }}
               >
                 <Type kind="heading">{pickup}</Type>
+                {o.scheduledPickupAtMs && <Type kind="hint">Pickup · {new Intl.DateTimeFormat('en-US',
+                  {timeZone:o.timeZone||'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'}).format(o.scheduledPickupAtMs)} Pacific · approach costs provisional</Type>}
                 {o.bookedForOther && <Type kind="hint">Booked for another passenger</Type>}
                 <Type>{destination}</Type>
                 <Type kind="hint">
