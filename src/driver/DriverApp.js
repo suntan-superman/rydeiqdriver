@@ -120,12 +120,15 @@ function Section({ navigation, route }) {
                 <Type kind="hint">{ride.passengerCount||1} passenger(s) · {ride.passengerMiles} mi · {ride.tripMinutes} min</Type>
                 <Type>Agreed fare {prices(ride.acceptedBid?.quote?.totalCents)} · payout {prices(ride.acceptedBid?.quote?.payoutCents)}</Type>
                 <Type kind="hint">{ride.reservation.confirmedByDriver?'You confirmed this reservation':'Please confirm this reservation'} · {ride.paymentState?.replaceAll('_',' ')}</Type>
-                {!ride.reservation.confirmedByDriver && <Button secondary title="Confirm reservation" disabled={d.busy}
+                {ride.reservation.monitor?.reasons?.map(reason=><Type key={reason} kind="hint">{reason}</Type>)}
+                {!ride.reservation.confirmedByDriver && !ride.reservation.driverUnable && <Button secondary title="Confirm availability" disabled={d.busy}
                   onPress={()=>d.send('confirmReservation',ride.id)} />}
+                {!ride.reservation.driverUnable && <Button secondary title="I cannot fulfill this pickup" disabled={d.busy}
+                  onPress={()=>d.send('unableReservation',ride.id)} />}
+                {ride.reservation.driverUnable && <Type kind="hint">Operations has been alerted to coordinate a replacement.</Type>}
                 <Button title="Proceed to pickup" disabled={d.busy || now < ride.reservation.pickupAtMs-
-                  (ride.reservation.policy?.activationLeadMinutes||120)*60000}
+                  (ride.reservation.policy?.activationLeadMinutes||120)*60000 || ride.reservation.driverUnable}
                   onPress={async()=>{if(await d.send('en_route',ride.id))navigation.navigate('Home');}} />
-                <Button secondary title="Cancel reservation" disabled={d.busy} onPress={()=>d.send('cancel',ride.id)} />
               </Card>)}
               {!upcoming.length && <Type kind="hint">No confirmed reservations yet.</Type>}
               <Type kind="heading">Open scheduled requests</Type>

@@ -119,7 +119,7 @@ async function operate(input, context) {
   )
     fail('invalid-argument', 'Select a simulated payment method');
   if (!local) {
-    const riderOperations = ['create','accept','changeMethod','saveDefault','addMethod','removeMethod'];
+    const riderOperations = ['create','accept','acceptReplacement','changeMethod','saveDefault','addMethod','removeMethod'];
     if (role === 'admin' || (riderOperations.includes(operation) && role !== 'rider') ||
         (!riderOperations.includes(operation) && !['cancel','expire'].includes(operation) && role !== 'driver'))
       fail('permission-denied', 'This operation requires the designated participant role.');
@@ -321,6 +321,8 @@ async function operate(input, context) {
       const update = (data) =>
         tx.update(ref, { ...data, version: ride.version + 1 });
       if (['bid', 'quote', 'withdraw','decline'].includes(operation)) {
+        const replacement = ride.status === 'confirmed' && ride.reservation?.replacement?.phase === 'bidding';
+        const offerDeadline = replacement ? ride.reservation.replacement.expiresAt : ride.expiresAt;
         const driver = db.collection('driverDiscovery').doc(uid);
         if (owner)
           fail('permission-denied', 'Riders cannot bid on their own request');
@@ -330,9 +332,10 @@ async function operate(input, context) {
         ]);
         if (owner || !profile.get('eligible') || !offer.exists)
           fail('permission-denied', 'Driver is not eligible');
-        if (ride.status !== 'bidding' || Date.now() > ride.expiresAt)
+        if ((!replacement && ride.status !== 'bidding') || Date.now() > offerDeadline ||
+            (replacement && !ride.reservation.replacement.invitedDrivers.includes(uid)))
           fail('failed-precondition', 'Bidding closed');
-        const bids = { ...ride.bids };
+        const bids = { ...(replacement ? ride.reservation.replacement.bids : ride.bids) };
         if (operation === 'withdraw' || operation==='decline') {
           if(input.expectedRevision!==undefined && input.expectedRevision!==(offer.get('revision')||0))fail('failed-precondition','Offer changed. Review it again.');
           if(operation==='decline')tx.delete(offer.ref);
@@ -343,7 +346,7 @@ async function operate(input, context) {
             costEstimate: FieldValue.delete(),
             revision: offer.get('revision')||bids[uid]?.revision||0,
           });
-          update({ bids });
+          update({ [replacement ? 'reservation.replacement.bids' : 'bids']: bids });
         } else {
           const root=require('firebase-admin').firestore(), vehicleId=profile.get('vehicleId');
           const [economics,fuel,preference,fleetCar]=await Promise.all([tx.get(db.doc('vehicleEconomics/'+uid)),tx.get(root.doc('vehicleEconomicsCache/californiaFuel')),tx.get(root.doc('accountPreferences/'+uid)),
@@ -374,13 +377,13 @@ async function operate(input, context) {
           }
           if(result.quote.estimatedNetCents===null && input.economicsVersion!==2) fail('failed-precondition','Update the driver app to review a partial expense estimate.');
           result.estimateId = createHash('sha256')
-            .update(JSON.stringify([uid,rideId,offer.get('revision')||0,ride.expiresAt,result.quote]))
+            .update(JSON.stringify([uid,rideId,offer.get('revision')||0,offerDeadline,result.quote]))
             .digest('hex');
           result.quote.qualificationAsOf = now;
-          result.quote.expiresAt = ride.expiresAt;
+          result.quote.expiresAt = offerDeadline;
           const previewRef=outcome(uid).collection('previews').doc('current');
           if(operation==='quote'){
-            tx.set(previewRef,{token:result.estimateId,expiresAt:ride.expiresAt,asOf:now});
+            tx.set(previewRef,{token:result.estimateId,expiresAt:offerDeadline,asOf:now});
           }else{
             const preview=await tx.get(previewRef);
             if(!preview.exists || input.confirmEstimate!==result.estimateId || preview.get('token')!==result.estimateId || now>=preview.get('expiresAt'))
@@ -397,8 +400,8 @@ async function operate(input, context) {
             );
           if (operation === 'bid') {
             const revision=(offer.get('revision')||0)+1;
-            tx.create(outcome(uid).collection('revisions').doc(String(revision)),{revision,estimate:result.quote,createdAt:FieldValue.serverTimestamp()});
-            tx.set(outcome(uid),{rideId,state:bids[uid]?'Revised':'Submitted',expiresAt:ride.expiresAt,cents:input.cents,estimate:result.quote,updatedAt:FieldValue.serverTimestamp()});
+            tx.create(outcome(uid).collection('revisions').doc((replacement?`replacement-${ride.reservation.replacement.requestedAtMs}-`:'')+String(revision)),{revision,estimate:result.quote,createdAt:FieldValue.serverTimestamp()});
+            tx.set(outcome(uid),{rideId,state:bids[uid]?'Revised':'Submitted',expiresAt:offerDeadline,cents:input.cents,estimate:result.quote,updatedAt:FieldValue.serverTimestamp()});
             tx.update(driver.collection('offers').doc(rideId), {
               submittedCents: input.cents,
               costEstimate: result.quote,
@@ -435,9 +438,53 @@ async function operate(input, context) {
               },
               revision: (offer.get('revision') || bids[uid]?.revision || 0) + 1,
             };
-            update({ bids, firstBidAt:ride.firstBidAt||FieldValue.serverTimestamp(), bidCount:(ride.bidCount||0)+1 });
+            update(replacement ? {'reservation.replacement.bids':bids} :
+              { bids, firstBidAt:ride.firstBidAt||FieldValue.serverTimestamp(), bidCount:(ride.bidCount||0)+1 });
           }
         }
+      } else if (operation === 'acceptReplacement') {
+        if (!owner || !ride.reservation || ride.status !== 'confirmed' ||
+            ride.reservation.replacement?.phase !== 'bidding' ||
+            Date.now() > ride.reservation.replacement.expiresAt)
+          fail('failed-precondition','Replacement offers are no longer open.');
+        const replacement = ride.reservation.replacement;
+        const winner = id(input.driverId), bid = replacement.bids?.[winner];
+        if (!bid || bid.revision !== input.revision || winner === ride.driverId)
+          fail('failed-precondition','Select a current replacement offer.');
+        if (ride.paymentMethod === 'stripe-test' && ride.stripeIntentId)
+          fail('failed-precondition','The existing test authorization must be released before changing drivers.');
+        const material = bid.quote.totalCents !== ride.acceptedBid.quote.totalCents ||
+          bid.quote.serviceCategory !== ride.acceptedBid.quote.serviceCategory;
+        if (material && input.approveMaterialChange !== true)
+          fail('failed-precondition','Review and explicitly approve the changed fare before switching drivers.');
+        const winnerProfile = await eligibleDriver(winner);
+        if (ride.paymentMethod === 'stripe-test') {
+          const stored = await tx.get(db.doc('stripeTestReservations/'+rideId));
+          if (!stored.exists || stored.get('riderId')!==uid || stored.get('driverId')!==winner ||
+              stored.get('revision')!==bid.revision || !stored.get('connectedAccountId'))
+            fail('failed-precondition','Save the replacement test payment destination before approval.');
+        }
+        if ((bid.vehicleGeneration || 0) !== (winnerProfile.get('vehicleGeneration') || 0))
+          fail('failed-precondition','The replacement driver changed vehicles. Request a revised offer.');
+        const existing = await tx.get(db.collection('rideRequests').where('driverId','==',winner).limit(100));
+        if (reservations.conflicts({id:rideId,...ride}, existing.docs.map(doc=>({id:doc.id,...doc.data()})),ride.reservation.policy))
+          fail('failed-precondition','This driver has a conflicting reservation. Choose another offer.');
+        for (const invited of replacement.invitedDrivers)
+          tx.delete(db.doc('driverDiscovery/'+invited+'/offers/'+rideId));
+        for (const bidder of Object.keys(replacement.bids))
+          tx.set(outcome(bidder),{state:bidder===winner?'Awarded':'Not selected',updatedAt:FieldValue.serverTimestamp()},{merge:true});
+        update({driverId:winner,acceptedBid:bid,
+          ...(ride.paymentMethod==='stripe-test'?{paymentState:'stripe_test_pending_authorization'}:{}),
+          driverDetails:{name:winnerProfile.get('publicName')||null,
+            vehicle:winnerProfile.get('publicVehicleLabel')||null,
+            plate:winnerProfile.get('publicLicensePlate')||null,
+            photo:winnerProfile.get('publicPhotoUrl')||null},
+          'reservation.driverUnable':false,'reservation.confirmedByDriver':false,
+          'reservation.replacement.phase':'accepted',
+          'reservation.replacement.acceptedAtMs':Date.now(),
+          'reservation.replacement.acceptedDriverId':winner,
+          'reservation.replacement.passengerApprovedMaterialChange':material,
+          'reservation.paymentReadiness':ride.paymentMethod==='stripe-test'?'pending_authorization':'simulated'});
       } else if (operation === 'accept') {
         if (!owner) fail('permission-denied', 'Rider only');
         const winner = id(input.driverId),
@@ -512,7 +559,16 @@ async function operate(input, context) {
         });
       } else if (operation === 'confirmReservation') {
         if (!ride.reservation || !assigned || ride.status !== 'confirmed') fail('failed-precondition','No confirmed reservation to acknowledge.');
-        update({'reservation.confirmedByDriver':true,'reservation.driverConfirmedAtMs':Date.now()});
+        if (ride.reservation.driverUnable) fail('failed-precondition','This reservation needs replacement coordination.');
+        if (!ride.reservation.confirmedByDriver)
+          update({'reservation.confirmedByDriver':true,'reservation.driverConfirmedAtMs':Date.now()});
+        result.alreadyConfirmed = ride.reservation.confirmedByDriver === true;
+      } else if (operation === 'unableReservation') {
+        if (!ride.reservation || !assigned || ride.status !== 'confirmed')
+          fail('failed-precondition','No confirmed reservation to update.');
+        if (!ride.reservation.driverUnable) update({'reservation.driverUnable':true,
+          'reservation.driverUnableAtMs':Date.now(), 'reservation.confirmedByDriver':false});
+        result.alreadyReported = ride.reservation.driverUnable === true;
       } else if (operation === 'changeMethod') {
         if (
           !owner ||
@@ -522,6 +578,11 @@ async function operate(input, context) {
           fail('failed-precondition', 'Cannot change payment method');
         update({ paymentMethod: input.paymentMethod });
       } else if (operation === 'cancel' || operation === 'expire') {
+        if (operation === 'cancel' && assigned && ride.reservation && ride.status === 'confirmed') {
+          if (!ride.reservation.driverUnable) update({'reservation.driverUnable':true,
+            'reservation.driverUnableAtMs':Date.now(),'reservation.confirmedByDriver':false});
+          result.replacementRequired = true;
+        } else {
         if (
           operation === 'expire' &&
           (ride.status !== 'bidding' || Date.now() < ride.expiresAt)
@@ -545,6 +606,7 @@ async function operate(input, context) {
           cancellationRole:operation==='expire'?null:owner?'rider':'driver',
           paymentState: ride.stripeIntentId?'stripe_test_void_pending':'void',
         });
+        }
       } else {
         if (!assigned) fail('permission-denied', 'Assigned driver only');
         if (
@@ -571,6 +633,8 @@ async function operate(input, context) {
           if (!next || operation !== next)
             fail('failed-precondition', 'Invalid transition');
           if (ride.reservation && next === 'en_route') {
+            if (ride.reservation.driverUnable)
+              fail('failed-precondition','Operations is coordinating a replacement driver.');
             if (Date.now() < ride.reservation.pickupAtMs - ride.reservation.policy.activationLeadMinutes * 60000)
               fail('failed-precondition','This reservation is not yet ready for pickup.');
             if (ride.paymentMethod === 'stripe-test' && ride.paymentState !== 'stripe_test_authorized')

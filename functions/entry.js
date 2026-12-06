@@ -36,7 +36,7 @@ exports.stripeTestRideChanged = functions.runWith({secrets:['STRIPE_TEST_SECRET_
   .onUpdate(require('./stripeTest').rideChanged);
 exports.processReservations = functions.runWith({secrets:['STRIPE_TEST_SECRET_KEY']})
   .pubsub.schedule('every 5 minutes').timeZone('America/Los_Angeles')
-  .onRun(require('./stripeTest').authorizeDueReservations);
+  .onRun(require('./reservationMonitor').process);
 exports.adminCommunications = functions.runWith({secrets:['TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN','TWILIO_FROM_NUMBER']})
   .https.onCall(require('./adminCommunications').handle);
 

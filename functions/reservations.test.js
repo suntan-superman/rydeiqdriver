@@ -25,3 +25,27 @@ test('Pacific display handles daylight saving time', () => {
   assert.match(winter,/12:00 PM/);
   assert.match(summer,/12:00 PM/);
 });
+
+test('checkpoint plan is bounded, skips closed rides and handles short notice',()=>{
+  const now=Date.UTC(2026,11,7,17), pickup=now+3*3600000;
+  const ride={status:'confirmed',reservation:{pickupAtMs:pickup,confirmedAtMs:now,
+    policy:reservations.policy()}};
+  assert.deepEqual(reservations.checkpointPlan(ride,now).map(item=>item.name),['advance']);
+  assert.deepEqual(reservations.checkpointPlan(ride,now+3600000).map(item=>item.name),
+    ['advance','reconfirm','payment']);
+  assert.deepEqual(reservations.checkpointPlan({...ride,status:'cancelled'},pickup),[]);
+  const short={...ride,reservation:{...ride.reservation,pickupAtMs:now+8*60000}};
+  assert.equal(reservations.checkpointPlan(short,now).some(item=>item.name==='advance'),false);
+});
+
+test('readiness separates unknown location from actual failures',()=>{
+  const now=Date.UTC(2026,11,7,17), pickup=now+3*3600000;
+  const ride={status:'confirmed',driverId:'driver',paymentState:'simulated_reserved',
+    reservation:{pickupAtMs:pickup,confirmedAtMs:now,confirmedByDriver:true,
+      paymentReadiness:'simulated',policy:reservations.policy()}};
+  assert.equal(reservations.readiness(ride,{},now).status,'ready');
+  assert.equal(reservations.readiness(ride,{vehicleEligible:false},now).status,'at_risk');
+  assert.equal(reservations.readiness({...ride,reservation:{...ride.reservation,driverUnable:true}}, {},now).status,'replacement_required');
+  assert.equal(reservations.readiness({...ride,reservation:{...ride.reservation,confirmedByDriver:false}}, {},pickup-60*60000).status,'attention_required');
+  assert.equal(reservations.readiness({...ride,status:'completed'}, {},pickup).status,'closed');
+});

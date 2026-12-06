@@ -99,26 +99,14 @@ async function connectedStatus(uid) {
   return status;
 }
 async function authorizeDueReservations() {
-  const rides = await root().collection('rideRequests').where('status','==','confirmed').limit(200).get();
   const now = Date.now();
+    const rides = await root().collection('rideRequests')
+      .where('reservation.pickupAtMs','>=',now - 3600000)
+      .where('reservation.pickupAtMs','<=',now + 25 * 3600000)
+      .orderBy('reservation.pickupAtMs').limit(200).get();
   for (const doc of rides.docs) {
     const ride = doc.data(), reservation = ride.reservation;
-    if (reservation && reservation.pickupAtMs > now) {
-      const remaining = reservation.pickupAtMs - now;
-      const notify = require('./notificationDelivery').sendEvent;
-      for (const [label, windowMs] of [['day',86400000],['hour',3600000]]) {
-        if (remaining <= windowMs && remaining > windowMs - 5 * 60000) {
-          const title = label === 'day' ? 'Ride tomorrow' : 'Ride in about an hour';
-          await Promise.allSettled([
-            notify(`reservation:${doc.id}:${label}:rider`,ride.riderId,'rider',title,
-              'Open AnyRyde to review your reservation.',{type:'ride',rideId:doc.id}),
-            notify(`reservation:${doc.id}:${label}:driver`,ride.driverId,'driver',title,
-              'Open AnyRyde to review your upcoming pickup.',{type:'ride',rideId:doc.id}),
-          ]);
-        }
-      }
-    }
-    if (!reservation || ride.paymentMethod !== 'stripe-test' ||
+      if (ride.status !== 'confirmed' || !reservation || ride.paymentMethod !== 'stripe-test' ||
         ride.paymentState !== 'stripe_test_pending_authorization' ||
         reservation.pickupAtMs - now > (reservation.policy?.paymentLeadMinutes ?? 120) * 60000 ||
         reservation.pickupAtMs < now - 3600000) continue;
@@ -274,6 +262,41 @@ async function handle(input, context) {
             stored.get('driverId') === input.driverId && stored.get('revision') === input.revision)
           tx.delete(reservation);
       }).catch(() => {});
+      throw error;
+    }
+  }
+  if (input.op === 'reserveReplacement') {
+    if (role !== 'rider' || !validId(input.rideId) || !validId(input.driverId) ||
+        !Number.isSafeInteger(input.revision) || typeof input.approveMaterialChange !== 'boolean')
+      fail('invalid-argument','Select and approve a replacement offer.');
+    const ref=root().collection('rideRequests').doc(input.rideId);
+    const ride=await ref.get(), replacement=ride.get('reservation')?.replacement;
+    const bid=replacement?.bids?.[input.driverId];
+    if (!ride.exists || ride.get('riderId')!==uid || ride.get('status')!=='confirmed' ||
+        ride.get('paymentMethod')!=='stripe-test' || ride.get('stripeIntentId') ||
+        replacement?.phase!=='bidding' || replacement.expiresAt<=Date.now() ||
+        !bid || bid.revision!==input.revision)
+      fail('failed-precondition','Replacement offer or test payment state changed.');
+    const status=await connectedStatus(input.driverId);
+    if (status.status!=='ready') fail('failed-precondition','Replacement driver test payouts are not ready.');
+    const savedRef=root().collection('stripeTestReservations').doc(input.rideId);
+    const old=await savedRef.get();
+    if (!old.exists || old.get('riderId')!==uid || old.get('driverId')!==ride.get('driverId'))
+      fail('failed-precondition','Original test payment record is unavailable.');
+    await savedRef.update({driverId:input.driverId,revision:input.revision,
+      connectedAccountId:status.accountId,authorizationAttempt:(old.get('authorizationAttempt')||0)+1});
+    try {return await operate({operation:'acceptReplacement',rideId:input.rideId,
+      key:'replacement-'+input.driverId+'-'+input.revision,driverId:input.driverId,
+      revision:input.revision,approveMaterialChange:input.approveMaterialChange},context);}
+    catch(error){
+      await admin.firestore().runTransaction(async tx=>{
+        const [current,stored]=await Promise.all([tx.get(ref),tx.get(savedRef)]);
+        if (current.get('driverId')===ride.get('driverId') &&
+            stored.get('driverId')===input.driverId)
+          tx.update(savedRef,{driverId:old.get('driverId'),revision:old.get('revision'),
+            connectedAccountId:old.get('connectedAccountId'),
+            authorizationAttempt:old.get('authorizationAttempt')||0});
+      }).catch(()=>{});
       throw error;
     }
   }

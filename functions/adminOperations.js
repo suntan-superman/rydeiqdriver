@@ -454,6 +454,14 @@ async function operationsData(db, simulation, scoped) {
         date: date(d.createdAt || d.timestamp),
         scheduledPickupAtMs: d.reservation?.pickupAtMs || null,
         scheduledPickup: d.reservation?.pickupAtMs ? new Date(d.reservation.pickupAtMs).toISOString() : null,
+        reservationReadiness: d.reservation ? (require('./reservations').readiness(d).status==='replacement_required' ?
+          'replacement_required' : d.reservation.monitor?.status || require('./reservations').readiness(d).status) : null,
+        reservationReasons: d.reservation?.driverUnable ?
+          ['Driver reported they cannot fulfill this pickup.'] : d.reservation?.monitor?.reasons || [],
+        reservationUnavailable: d.reservation?.monitor?.unavailable || [],
+        driverReconfirmation: d.reservation?.monitor?.driverReconfirmation ||
+          (d.reservation?.confirmedByDriver ? 'confirmed' : 'awaiting_response'),
+        paymentReadiness: d.reservation?.paymentReadiness || null,
         rider: name(rider) || d.riderInfo?.name || "Rider profile incomplete",
         bookingAccount: d.booking?.name || name(rider) || d.riderInfo?.name || "Rider profile incomplete",
         actualPassenger: d.passenger?.name || d.booking?.name || name(rider) || "Rider profile incomplete",
@@ -617,6 +625,73 @@ async function handle(input, context, workspace) {
       ? fixtureRole === "admin"
       : await isAccountAdmin(context.auth);
   if (!authorized) fail("permission-denied", "Administrator access required.");
+  if (input.op === 'operationsStartReplacement') {
+    if (typeof input.rideId !== 'string' || !/^[A-Za-z0-9_-]{8,128}$/.test(input.rideId) ||
+        typeof input.reason !== 'string' || input.reason.trim().length < 5 || input.reason.length > 300)
+      fail('invalid-argument','Choose a reservation and provide a brief reason.');
+    const rideRef = simulation.collection('rideRequests').doc(input.rideId);
+    const candidates = await simulation.collection('driverDiscovery').where('eligible','==',true).limit(100).get();
+    const result = await db.runTransaction(async tx => {
+      const rideSnap = await tx.get(rideRef), ride = rideSnap.data();
+      if (!ride?.reservation || ride.status !== 'confirmed' || ride.reservation.pickupAtMs <= Date.now())
+        fail('failed-precondition','Choose an upcoming confirmed reservation.');
+      if (ride.reservation.replacement?.phase === 'bidding' &&
+          ride.reservation.replacement.expiresAt > Date.now())
+        return {count:ride.reservation.replacement.invitedDrivers.length,alreadyOpen:true};
+      if (ride.reservation.replacement?.phase === 'accepted') fail('failed-precondition','A replacement has already been accepted.');
+      const eligible = [];
+      for (const candidate of candidates.docs) {
+        if (candidate.id === ride.driverId || candidate.id === ride.riderId || !candidate.get('vehicleId') ||
+            (candidate.get('verifiedPassengerSeats') || 0) < (ride.passengerCount || 1)) continue;
+        if (candidate.get('existingAccount') &&
+            !(await require('./testWorkspace').currentDriver(tx,candidate))) continue;
+        eligible.push(candidate);
+      }
+      const deadline = Math.min(Date.now()+15*60000,ride.reservation.pickupAtMs-60000);
+      if (deadline <= Date.now()) fail('failed-precondition','Pickup is too close to solicit replacement bids. Contact the rider.');
+      for (const previous of ride.reservation.replacement?.invitedDrivers || [])
+        if (!eligible.some(candidate=>candidate.id===previous))
+          tx.delete(simulation.doc(`driverDiscovery/${previous}/offers/${input.rideId}`));
+      for (const candidate of eligible) tx.set(candidate.ref.collection('offers').doc(input.rideId),{
+        rideId:input.rideId, passengerCount:ride.passengerCount || 1, passengerMiles:ride.passengerMiles,
+        tripMinutes:ride.tripMinutes, pickupArea:'Scheduled pickup near Bakersfield',
+        destinationArea:'Scheduled destination near Bakersfield',
+        scheduledPickupAtMs:ride.reservation.pickupAtMs,timeZone:'America/Los_Angeles',
+        expiresAt:deadline,replacement:true,
+      });
+      const replacement = {phase:eligible.length?'bidding':'no_candidates',
+        requestedAtMs:Date.now(),requestedBy:context.auth.uid,reason:input.reason.trim(),
+        previousDriverId:ride.driverId,originalBid:ride.acceptedBid,
+        invitedDrivers:eligible.map(d=>d.id),bids:{},expiresAt:deadline};
+      tx.update(rideRef,{'reservation.replacement':replacement,
+        'reservation.driverUnable':true,'reservation.confirmedByDriver':false,
+        version:(ride.version||0)+1});
+      tx.create(simulation.collection('reservationEvents').doc(`${input.rideId}_replacement_${Date.now()}`),{
+        rideId:input.rideId,type:'replacement_requested',description:eligible.length?
+          'Operations invited replacement drivers.':'Operations found no eligible replacement drivers.',
+        actor:context.auth.uid,createdAt:FieldValue.serverTimestamp()});
+      return {count:eligible.length,alreadyOpen:false};
+    });
+    return result;
+  }
+  if (input.op === 'operationsReservationAlerts') {
+    const now = Date.now();
+    const rows = await simulation.collection('rideRequests')
+      .where('reservation.pickupAtMs','>=',now - 3600000)
+      .where('reservation.pickupAtMs','<=',now + 25 * 3600000)
+      .orderBy('reservation.pickupAtMs').limit(100).get();
+    return rows.docs.filter(doc => doc.get('status') === 'confirmed').map(doc => {
+      const ride = doc.data(), fresh = require('./reservations').readiness(ride);
+      const state = fresh.status === 'replacement_required' ? fresh : ride.reservation.monitor || fresh;
+      return { id: doc.id, pickupAtMs: ride.reservation.pickupAtMs,
+        pickup: ride.pickup, destination: ride.dropoff,
+        rider: ride.booking?.name || 'Rider', driver: ride.driverDetails?.name || 'Driver',
+        driverId: ride.driverId, status: state.status, reasons: state.reasons || [],
+        unavailable: state.unavailable || [],
+        paymentReadiness: ride.reservation.paymentReadiness || 'unknown',
+        driverReconfirmation: state.driverReconfirmation || 'awaiting_response' };
+    });
+  }
   if (input.op === 'operationsReservationPolicy') {
     const { policy } = require('./reservations');
     const ref = admin.firestore().doc('appConfig/reservationSettings');
@@ -627,8 +702,15 @@ async function handle(input, context, workspace) {
       !Number.isInteger(s.bufferMinutes) || s.bufferMinutes < 0 || s.bufferMinutes > 240 ||
       s.minimumNoticeMinutes >= s.bookingHorizonDays * 1440)
       fail('invalid-argument', 'Enter a valid notice, booking window and schedule buffer.');
-    const next = { ...policy(), minimumNoticeMinutes: s.minimumNoticeMinutes,
+    const next = { ...policy((await ref.get()).data()), minimumNoticeMinutes: s.minimumNoticeMinutes,
       bookingHorizonDays: s.bookingHorizonDays, bufferMinutes: s.bufferMinutes };
+    for (const name of ['advanceReminderMinutes','reconfirmLeadMinutes','reconfirmResponseMinutes',
+      'departureBufferMinutes','pickupArrivalBufferMinutes','escalationLeadMinutes']) {
+      if (s[name] === undefined) continue;
+      if (!Number.isInteger(s[name]) || s[name] < 0 || s[name] > 10080)
+        fail('invalid-argument', 'Enter valid reservation checkpoint minutes.');
+      next[name] = s[name];
+    }
     await ref.set({ ...next, updatedBy: context.auth.uid,
       updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
     return next;
@@ -708,16 +790,17 @@ async function handle(input, context, workspace) {
     )
       fail("invalid-argument", "Invalid ride reference.");
     const origin = source === "simulation" ? simulation : db;
-    const history = await origin
+    const [history,checkpoints] = await Promise.all([origin
       .collection("rideRequests")
       .doc(id)
       .collection("operations")
-      .get();
-    return history.docs
+      .get(), source==='simulation' ? origin.collection('reservationEvents').where('rideId','==',id).limit(100).get() : Promise.resolve(null)]);
+    return [...history.docs
       .map((s) => ({
         event: friendly(s.get("operation")),
         time: date(s.get("createdAt")),
-      }))
+      })),...(checkpoints?.docs || []).map(s=>({event:s.get('description') || friendly(s.get('type')),
+        time:date(s.get('attemptedAt') || s.get('createdAt'))}))]
       .filter((h) => h.time)
       .sort((a, b) => a.time.localeCompare(b.time));
   }
