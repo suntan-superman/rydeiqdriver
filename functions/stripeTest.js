@@ -162,9 +162,25 @@ async function replaceAuthorizedReservation(input, context, ride, bid, status, s
       customerId:stored.get('customerId')};
   });
   if (claim.completed) return {rideId,operation:'acceptReplacement',alreadyAccepted:true};
-  if (claim.readyToAward) return operate({operation:'acceptReplacement',rideId,
-    key:'replacement-'+claim.attemptId,driverId:input.driverId,revision:input.revision,
-    approveMaterialChange:input.approveMaterialChange},context);
+  if (claim.readyToAward) {
+    const existingIntent = await api('GET','payment_intents/'+claim.newIntentId);
+    if (existingIntent.status !== 'requires_capture' || existingIntent.livemode ||
+        existingIntent.metadata?.anyryde_replacement !== claim.attemptId) {
+      await db.runTransaction(async tx => {
+        const [current,recovery] = await Promise.all([tx.get(rideRef),tx.get(recoveryRef)]);
+        if (current.get('status') === 'confirmed' && recovery.get('attemptId') === claim.attemptId &&
+            recovery.get('status') === 'authorized') {
+          tx.update(recoveryRef,{status:'action_required',errorCode:'authorization_expired'});
+          tx.update(rideRef,{paymentState:'stripe_test_payment_action_required',
+            'reservation.paymentReadiness':'action_required'});
+        }
+      });
+      fail('failed-precondition','Replacement test authorization is no longer valid. Choose a test card and retry.');
+    }
+    return operate({operation:'acceptReplacement',rideId,
+      key:'replacement-'+claim.attemptId,driverId:input.driverId,revision:input.revision,
+      approveMaterialChange:input.approveMaterialChange},context);
+  }
   let previous;
   try {
     previous = await api('GET','payment_intents/'+claim.previousIntentId);
