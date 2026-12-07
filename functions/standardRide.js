@@ -188,6 +188,16 @@ async function operate(input, context) {
     } else if (operation === 'create') {
       if (ride) fail('already-exists', 'Request already exists');
       const { pickup, dropoff, passengerMiles, tripMinutes } = input;
+      let proposedFareCents;
+      if (input.proposedFareCents !== undefined) {
+        proposedFareCents = input.proposedFareCents;
+        if (!Number.isSafeInteger(proposedFareCents) || proposedFareCents > 100000)
+          fail('invalid-argument', 'Enter a proposed total fare in dollars and cents.');
+        const activeFee = await fees.active(tx, db);
+        const minimum = (activeFee.services.standard || activeFee.defaultSchedule).minimum;
+        if (proposedFareCents < minimum)
+          fail('invalid-argument', 'The minimum proposed fare is $' + (minimum / 100).toFixed(2) + '.');
+      }
       if (
         ![pickup, dropoff].every(
           (v) => typeof v === 'string' && v.trim() && v.length <= 300
@@ -252,6 +262,7 @@ async function operate(input, context) {
             rideId, passengerCount, bookedForOther: passenger.kind !== 'self', pickupArea:pickupLabel?'Pickup near '+pickupLabel:pickupArea(pickup),destinationArea:destinationLabel?'Destination near '+destinationLabel:pickupArea(dropoff).replace(/^Pickup/, 'Destination'),
             passengerMiles,
             tripMinutes,
+            ...(proposedFareCents === undefined ? {} : { proposedFareCents }),
             expiresAt,
             ...(scheduled ? { scheduledPickupAtMs: input.scheduledPickupAtMs, timeZone: 'America/Los_Angeles' } : {}),
             ...approach(d.data()),
@@ -283,6 +294,7 @@ async function operate(input, context) {
         passengerMiles,
         tripMinutes,
         passengerCount,
+        ...(proposedFareCents === undefined ? {} : { proposedFareCents }),
         ...(scheduled ? {reservation: {pickupAtMs: input.scheduledPickupAtMs,
           timeZone: 'America/Los_Angeles', policy: reservationPolicy,
           paymentReadiness: 'simulated', confirmedByDriver: false}} : {}),

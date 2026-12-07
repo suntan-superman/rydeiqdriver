@@ -129,15 +129,17 @@ async function invitation(snapshot,context){
        !['current','stale','manual'].includes(q?.priceStatus))
       return finish('skipped','A reliable complete vehicle expense estimate is unavailable.');
     const chosen=pricing.fareForTarget(policy,q,fee,q.fee.activity,Date.now(),ride.maxBidCents||100000);
+    const fareCents=Number.isSafeInteger(ride.proposedFareCents) && ride.proposedFareCents>=chosen.fareCents
+      ? ride.proposedFareCents : chosen.fareCents;
     const final=await operate({operation:'quote',rideId,key:'auto-final-'+policy.version,
-      cents:chosen.fareCents,overrides,economicsVersion:2},driverContext);
+      cents:fareCents,overrides,economicsVersion:2},driverContext);
     const target=Math.ceil(policy.targetHourlyCents*final.quote.minutes/60);
     if(final.quote.estimatedNetCents<target||final.quote.fee.version!==fee.version)
       return finish('skipped','Fee or expense data changed before submission.');
     const result=await operate({operation:'bid',rideId,key:'auto-bid-'+policy.version,
-      cents:chosen.fareCents,overrides,economicsVersion:2,expectedRevision:0,confirmEstimate:final.estimateId,
+      cents:fareCents,overrides,economicsVersion:2,expectedRevision:0,confirmEstimate:final.estimateId,
       automatic:true,automaticPolicyVersion:policy.version},driverContext);
-    return finish('submitted','Automatic offer submitted.',{fareCents:chosen.fareCents,
+    return finish('submitted','Automatic offer submitted.',{fareCents,
       feeVersion:result.quote?.fee?.version||fee.version,submittedAt:admin.firestore.FieldValue.serverTimestamp()});
   }catch(error){
     functions.logger.warn('Automatic bidding decision failed',{uid,rideId,code:error.code,message:error.message});

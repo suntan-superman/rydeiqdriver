@@ -38,7 +38,8 @@ async function pickupPosition() {
 }
 export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
   const [fare, F] = useState(
-      o.submittedCents != null ? (o.submittedCents / 100).toFixed(2) : '18.00',
+      o.submittedCents != null ? (o.submittedCents / 100).toFixed(2) :
+        Number.isSafeInteger(o.proposedFareCents) ? (o.proposedFareCents / 100).toFixed(2) : '18.00',
     ),
     [open, show] = useState(false),
     [details, expand] = useState(false),
@@ -211,6 +212,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
       {o.scheduledPickupAtMs && <Type kind="hint">Scheduled · {new Intl.DateTimeFormat('en-US',
         {timeZone:o.timeZone||'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'}).format(o.scheduledPickupAtMs)} Pacific</Type>}
       <Type kind="heading">{pickup}</Type>
+      {Number.isSafeInteger(o.proposedFareCents) && <Type kind="hint">Passenger suggests {prices(o.proposedFareCents)} total · you set your own fare</Type>}
       {o.source === 'automatic' && <Type kind="hint">Automatic offer · review or withdraw anytime</Type>}
       {o.bookedForOther && <Type kind="hint">Booked for another passenger</Type>}
       <Type>{destination}</Type>
@@ -267,6 +269,12 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
                 contentContainerStyle={{ gap: 8, paddingBottom: 16 }}
               >
                 <Type kind="heading">{pickup}</Type>
+                {Number.isSafeInteger(o.proposedFareCents) && <>
+                  <Type>Passenger-proposed fare · {prices(o.proposedFareCents)} total</Type>
+                  <Button secondary title={'Match ' + prices(o.proposedFareCents)}
+                    onPress={() => F((o.proposedFareCents / 100).toFixed(2))} />
+                  <Type kind="hint">You may match, change your fare, or decline. The passenger still chooses the driver.</Type>
+                </>}
                 {o.scheduledPickupAtMs && <Type kind="hint">Pickup · {new Intl.DateTimeFormat('en-US',
                   {timeZone:o.timeZone||'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'}).format(o.scheduledPickupAtMs)} Pacific · approach costs provisional</Type>}
                 {o.bookedForOther && <Type kind="hint">Booked for another passenger</Type>}
