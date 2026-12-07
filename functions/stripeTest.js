@@ -63,6 +63,22 @@ async function createConnectedAccount(uid, email) {
   if (!response.ok) fail('failed-precondition', value.error?.message || 'Stripe test onboarding failed.');
   return value;
 }
+async function createOnboardingLink(accountId) {
+  const response = await fetch('https://api.stripe.com/v2/core/account_links', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + secret(),
+      'Stripe-Version': '2026-11-18.endive',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({account:accountId,use_case:{type:'account_onboarding',
+      account_onboarding:{refresh_url:'https://anyryde.com/account',
+        return_url:'https://anyryde.com/account'}}}),
+  });
+  const value = await response.json();
+  if (!response.ok) fail('failed-precondition',value.error?.message || 'Stripe test onboarding link unavailable.');
+  return value;
+}
 async function customer(uid, email) {
   const ref = root().collection('stripeTestCustomers').doc(uid);
   const saved = await ref.get();
@@ -353,8 +369,7 @@ async function handle(input, context) {
     const id = await driverAccount(uid,context.auth.token.email);
     const status = await connectedStatus(uid);
     if (status.status === 'ready') return status;
-    const link = await api('POST','account_links',{account:id,type:'account_onboarding',
-      refresh_url:'https://anyryde.com/account',return_url:'https://anyryde.com/account'});
+    const link = await createOnboardingLink(id);
     return {...status,url:link.url};
   }
   if (input.op === 'walletSetup') {
