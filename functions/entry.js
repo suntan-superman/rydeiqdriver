@@ -29,7 +29,7 @@ exports.rideVoiceStatus = functions.runWith({secrets:['TWILIO_ACCOUNT_SID','TWIL
   .https.onRequest(require('./voiceWebhooks').status);
 exports.stripeTest = functions.runWith({secrets:['STRIPE_TEST_SECRET_KEY']})
   .https.onCall(require('./stripeTest').handle);
-exports.stripeTestWebhook = functions.runWith({secrets:['STRIPE_TEST_WEBHOOK_SECRET']})
+exports.stripeTestWebhook = functions.runWith({secrets:['STRIPE_TEST_WEBHOOK_SECRET','STRIPE_TEST_SECRET_KEY']})
   .https.onRequest(require('./stripeTest').webhook);
 exports.stripeTestRideChanged = functions.runWith({secrets:['STRIPE_TEST_SECRET_KEY']})
   .firestore.document('integrationTests/standard/rideRequests/{rideId}')
