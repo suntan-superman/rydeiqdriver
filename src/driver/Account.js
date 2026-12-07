@@ -8,7 +8,48 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useColors, Button, Card, Field, Type } from './design';
 import { testRequestSound, unregisterPush, registerPush } from './push';
 import { stopBackgroundLocation } from './backgroundLocation';
-export function Account({ data: d, appearance, setAppearance, onSignOutStart, onSignOutError, onOpenMessages }) {
+function AutomaticBiddingSettings({d}) {
+  const p=d.autoBidPolicy;
+  const [form,setForm]=useState(null);
+  React.useEffect(()=>{
+    if(p)setForm({target:String((p.targetHourlyCents/100).toFixed(2)),
+      fare:String((p.minimumFareCents/100).toFixed(2)),pickup:String(p.maxPickupMiles),
+      trip:String(p.maxTripMiles),minutes:String(p.maxDrivingMinutes),offers:String(p.maxOutstandingOffers)});
+  },[p?.version]);
+  const field=(name,label,keyboardType='decimal-pad')=><Field label={label} value={form[name]}
+    onChange={value=>setForm(previous=>({...previous,[name]:value}))} keyboardType={keyboardType}/>;
+  const values=()=>{
+    const dollars=value=>/^\d+(?:\.\d{1,2})?$/.test(value)?Math.round(Number(value)*100):NaN;
+    return {targetHourlyCents:dollars(form.target),minimumFareCents:dollars(form.fare),
+      maxPickupMiles:Number(form.pickup),maxTripMiles:Number(form.trip),
+      maxDrivingMinutes:Number(form.minutes),maxOutstandingOffers:Number(form.offers)};
+  };
+  if(!p||!form)return <Card><Type>Loading automatic bidding preferences…</Type></Card>;
+  return <Card>
+    <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
+      <View style={{flex:1}}><Type kind="heading">Automatic bidding</Type>
+        <Type kind="hint">{p.enabled?'Enabled':'Paused'} · immediate standard rides only</Type></View>
+      <Switch accessibilityLabel="Automatic bidding" value={p.enabled} disabled={d.autoBidBusy}
+        onValueChange={enabled=>d.updateAutoBid({...values(),enabled})}/>
+    </View>
+    <Type kind="hint">You set the fare rules. Estimated net earnings are not guaranteed.</Type>
+    {field('target','Target estimated net per driving hour ($)')}
+    {field('fare','Minimum passenger fare ($)')}
+    {field('pickup','Maximum distance to pickup (miles)')}
+    {field('trip','Maximum passenger trip distance (miles)')}
+    {field('minutes','Maximum total driving time (minutes)','number-pad')}
+    {field('offers','Maximum outstanding automatic offers','number-pad')}
+    <Button title={d.autoBidBusy?'Saving…':'Save preferences'} disabled={d.autoBidBusy}
+      onPress={()=>d.updateAutoBid({...values(),enabled:p.enabled})}/>
+    {p.enabled&&<Button secondary title="Pause automatic bidding" disabled={d.autoBidBusy}
+      onPress={()=>d.updateAutoBid({enabled:false})}/>}
+    {!p.enabled&&<Button secondary title="Withdraw outstanding automatic offers" disabled={d.autoBidBusy}
+      onPress={()=>d.updateAutoBid({enabled:false},true)}/>}
+    <Type kind="hint">Pausing stops new automatic offers. Existing offers remain until withdrawn or expired; awarded rides are unaffected.</Type>
+    {!!d.message&&<Type kind="hint">{d.message}</Type>}
+  </Card>;
+}
+export function Account({ data: d, appearance, setAppearance, onSignOutStart, onSignOutError, onOpenMessages, initialPage }) {
   const app = d.application,
     f = app?.fields || {},
     [eff, E] = useState(String(d.settings.efficiency ?? '')),
@@ -55,6 +96,7 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
     ['Documents and credentials', 'documents-outline'],
     ['Driver application', 'clipboard-outline'],
     ['Operating expenses', 'calculator-outline'],
+    ['Automatic bidding', 'flash-outline'],
     ['Reliability', 'stats-chart-outline'],
     ['Trip history', 'time-outline'],
     ['Appearance', 'contrast-outline'],
@@ -90,6 +132,7 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
     }
     open(label);
   }
+  React.useEffect(()=>{if(initialPage==='Automatic bidding')open('Automatic bidding');},[initialPage]);
   const url = (address) =>
     Linking.openURL(address).catch((e) => d.M(e.message));
   async function save() {
@@ -373,6 +416,7 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
           </>}
         </View>
       )}
+      {page === 'Automatic bidding' && <AutomaticBiddingSettings d={d}/>}
       {page === 'Reliability' && (
         <Card>
           <Row

@@ -32,6 +32,7 @@ export function service() {
     message: payload => workspace({op:'rideMessageSend',...payload}).then(result=>result.data),
     callRide: payload => httpsCallable(local.fn,'rideVoice')(payload).then(result=>result.data),
     stripe: payload => httpsCallable(local.fn,'stripeTest')(payload).then(result=>result.data),
+    automaticBidding: payload => httpsCallable(local.fn,'automaticBidding')(payload).then(result=>result.data),
     communication: payload => httpsCallable(local.fn,'adminCommunications')(payload).then(result=>result.data),
     feeProgress: () => account({op:"driverFeeProgress"}),
     vehicleChange: (fields, revision) => account({op:'vehicleChange', fields, revision}),
@@ -59,6 +60,8 @@ export function useDriver(s, uid) {
     [generation, G] = useState(0);
   const [economics, setEconomics]=useState(null),[economicsError,setEconomicsError]=useState('');
   const [presencePosition, setPresencePosition] = useState(null);
+  const [autoBidPolicy,setAutoBidPolicy]=useState(null);
+  const [autoBidBusy,setAutoBidBusy]=useState(false);
   useEffect(()=>{
     let current=true;
     if(application) s.economics().then(v=>{if(current){setEconomics(v);setEconomicsError('');}}).catch(()=>{if(current)setEconomicsError('Automatic vehicle data is unavailable.');});
@@ -73,6 +76,25 @@ export function useDriver(s, uid) {
     pendingRef = useRef(null),
     appKey = 'ar05:' + uid,
     local = application?.simulationEnabled ? s.local : null;
+  useEffect(()=>{
+    let alive=true;
+    if(local)s.automaticBidding({op:'get'}).then(value=>{if(alive)setAutoBidPolicy(value);})
+      .catch(()=>{if(alive)setAutoBidPolicy(null);});
+    else setAutoBidPolicy(null);
+    return()=>{alive=false;};
+  },[s,uid,!!local,generation]);
+  async function updateAutoBid(preferences,withdrawOutstanding=false){
+    if(autoBidBusy)return false;
+    setAutoBidBusy(true);
+    try{
+      const result=await s.automaticBidding({op:'save',preferences,withdrawOutstanding});
+      setAutoBidPolicy(result);
+      M(withdrawOutstanding ? 'Automatic bidding paused. Outstanding automatic offers withdrawn: '+result.withdrawn+'.' :
+        result.enabled ? 'Automatic bidding preferences saved.' : 'Automatic bidding paused. Existing offers remain available until withdrawn or expired.');
+      return true;
+    }catch(error){M(error.message||'Could not save automatic bidding preferences.');return false;}
+    finally{setAutoBidBusy(false);}
+  }
   useEffect(() => {
     let alive = true;
     s.application()
@@ -272,6 +294,7 @@ export function useDriver(s, uid) {
   }, [local, profile?.online, active?.id, s]);
   return {
     uid, economics, economicsError, setEconomics, personalHistory, settlements, issues,
+    autoBidPolicy, autoBidBusy, updateAutoBid,
     s: { ...s, local },
     profile,
     presencePosition,

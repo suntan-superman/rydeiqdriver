@@ -444,6 +444,12 @@ async function operationsData(db, simulation, scoped) {
             money(b.quote?.totalCents || b.cents) ||
             str(b.amount || b.bidAmount),
           revision: b.revision,
+          source: b.source === 'automatic' ? 'Automatic' : 'Manual',
+          automaticPolicyVersion: b.automaticPolicyVersion || null,
+          feeVersion: b.quote?.feeVersion || null,
+          submittedAt: date(b.submittedAtMs),
+          expenseEstimate: b.source === 'automatic' && b.expenseEstimate ?
+            `Net ${money(b.expenseEstimate.estimatedNetCents)} · energy ${money(b.expenseEstimate.energyCents)} · wear ${money(b.expenseEstimate.wearCents)} · ${b.expenseEstimate.minutes} driving min` : null,
         }),
       );
       rides.push({
@@ -481,6 +487,7 @@ async function operationsData(db, simulation, scoped) {
           : friendly(d.paymentState || d.paymentStatus) || "Not recorded",
         bids,
         winningBid: money(d.acceptedBid?.quote?.totalCents),
+        winningBidSource: d.acceptedBid?.source === 'automatic' ? 'automatic' : 'manual',
         cancelReason: d.cancellationReason,
         cancelledBy: d.cancelledBy,
         receipt: money(paid?.amountCents),
@@ -592,6 +599,15 @@ async function operationsData(db, simulation, scoped) {
     };
   });
   const config = await db.doc("appConfig/fareRules").get();
+  const automaticDecisions = (await simulation.collection('automaticBidDecisions')
+    .orderBy('startedAt','desc').limit(500).get()).docs.map(doc=>doc.data());
+  const automaticBidding = {
+    submitted:automaticDecisions.filter(row=>row.state==='submitted').length,
+    awarded:rides.filter(row=>row.winningBidSource==='automatic').length,
+    skipped:automaticDecisions.filter(row=>row.state==='skipped').length,
+    failed:automaticDecisions.filter(row=>row.state==='failed').length,
+    sampleSize:automaticDecisions.length,
+  };
   if (config.exists)
     src.fareConfiguration.push({
       ...config.data(),
@@ -603,6 +619,7 @@ async function operationsData(db, simulation, scoped) {
     Riders: riders,
     Vehicles: [...vehicles.values()],
     Rides: rides,
+    AutomaticBidding: automaticBidding,
     Reliability: reliability,
     Support: support,
     Incidents: incidents,

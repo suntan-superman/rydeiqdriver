@@ -16,6 +16,11 @@ exports.standardRide = functions.runWith({secrets:['APIFY_ANYRYDE_TOKEN'],minIns
     throw e;
   }
 });
+const automaticBidding = require('./automaticBidding');
+exports.automaticBidding = functions.https.onCall(automaticBidding.handle);
+exports.evaluateAutomaticBid = functions.runWith({secrets:['APIFY_ANYRYDE_TOKEN','GOOGLE_MAPS_BACKEND_API_KEY'],memory:'512MB'})
+  .firestore.document('integrationTests/standard/driverDiscovery/{uid}/offers/{rideId}')
+  .onCreate(automaticBidding.invitation);
 
 exports.webWorkspace = require('./webWorkspace');
 exports.rideVoice = functions.runWith({secrets:['TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN','TWILIO_FROM_NUMBER']})

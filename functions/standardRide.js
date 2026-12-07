@@ -336,6 +336,20 @@ async function operate(input, context) {
             (replacement && !ride.reservation.replacement.invitedDrivers.includes(uid)))
           fail('failed-precondition', 'Bidding closed');
         const bids = { ...(replacement ? ride.reservation.replacement.bids : ride.bids) };
+        let automaticPolicyVersion = null;
+        if (operation === 'bid' && input.automatic === true) {
+          if (replacement || ride.reservation || ride.serviceType !== 'standard' ||
+              (offer.get('revision') || 0) !== 0 || bids[uid])
+            fail('failed-precondition', 'Automatic bidding is unavailable for this request.');
+          const [automaticPolicy, previousOutcome] = await Promise.all([
+            tx.get(db.doc('automaticBidPolicies/' + uid)), tx.get(outcome(uid)),
+          ]);
+          if (automaticPolicy.get('enabled') !== true ||
+              automaticPolicy.get('version') !== input.automaticPolicyVersion ||
+              ['Withdrawn', 'Declined'].includes(previousOutcome.get('state')))
+            fail('failed-precondition', 'Automatic bidding was paused or this offer was withdrawn.');
+          automaticPolicyVersion = input.automaticPolicyVersion;
+        }
         if (operation === 'withdraw' || operation==='decline') {
           if(input.expectedRevision!==undefined && input.expectedRevision!==(offer.get('revision')||0))fail('failed-precondition','Offer changed. Review it again.');
           if(operation==='decline')tx.delete(offer.ref);
@@ -400,11 +414,13 @@ async function operate(input, context) {
             );
           if (operation === 'bid') {
             const revision=(offer.get('revision')||0)+1;
-            tx.create(outcome(uid).collection('revisions').doc((replacement?`replacement-${ride.reservation.replacement.requestedAtMs}-`:'')+String(revision)),{revision,estimate:result.quote,createdAt:FieldValue.serverTimestamp()});
-            tx.set(outcome(uid),{rideId,state:bids[uid]?'Revised':'Submitted',expiresAt:offerDeadline,cents:input.cents,estimate:result.quote,updatedAt:FieldValue.serverTimestamp()});
+            const source=automaticPolicyVersion == null ? 'manual' : 'automatic';
+            tx.create(outcome(uid).collection('revisions').doc((replacement?`replacement-${ride.reservation.replacement.requestedAtMs}-`:'')+String(revision)),{revision,estimate:result.quote,source,automaticPolicyVersion,createdAt:FieldValue.serverTimestamp()});
+            tx.set(outcome(uid),{rideId,state:bids[uid]?'Revised':'Submitted',expiresAt:offerDeadline,cents:input.cents,estimate:result.quote,source,automaticPolicyVersion,updatedAt:FieldValue.serverTimestamp()});
             tx.update(driver.collection('offers').doc(rideId), {
               submittedCents: input.cents,
               costEstimate: result.quote,
+              source, automaticPolicyVersion,
               revision: (offer.get('revision') || bids[uid]?.revision || 0) + 1,
             });
             const {
@@ -425,6 +441,9 @@ async function operate(input, context) {
               driverName: profile.get('publicName')||null,
               photo: profile.get('publicPhotoUrl')||null,
               rating: profile.get('verifiedRating')??null,
+              source, automaticPolicyVersion,
+              submittedAtMs: now,
+              expenseEstimate: automaticPolicyVersion == null ? null : result.quote,
               quote: {
                 feeVersion: fee.version, serviceCategory: fee.category,
                 driverFareCents,

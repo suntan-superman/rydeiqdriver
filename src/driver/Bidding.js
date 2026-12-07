@@ -211,6 +211,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
       {o.scheduledPickupAtMs && <Type kind="hint">Scheduled · {new Intl.DateTimeFormat('en-US',
         {timeZone:o.timeZone||'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'}).format(o.scheduledPickupAtMs)} Pacific</Type>}
       <Type kind="heading">{pickup}</Type>
+      {o.source === 'automatic' && <Type kind="hint">Automatic offer · review or withdraw anytime</Type>}
       {o.bookedForOther && <Type kind="hint">Booked for another passenger</Type>}
       <Type>{destination}</Type>
       <Type kind="hint">

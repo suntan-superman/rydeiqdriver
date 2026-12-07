@@ -103,7 +103,7 @@ function Section({ navigation, route }) {
           ) : name === 'Earnings' ? (
             <Earnings data={d} />
           ) : name === 'Account' ? (
-            <Account {...{ data: d, appearance, setAppearance, onSignOutStart, onSignOutError }} onOpenMessages={()=>navigation.navigate('Messages')} />
+            <Account {...{ data: d, appearance, setAppearance, onSignOutStart, onSignOutError }} initialPage={route.params?.page} onOpenMessages={()=>navigation.navigate('Messages')} />
           ) : (
             <>
               <Type kind="title">Schedule</Type>

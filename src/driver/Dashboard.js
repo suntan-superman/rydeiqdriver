@@ -529,6 +529,18 @@ export function Home({ data: d, navigate }) {
           }}
         />
       </View>
+      {d.s.local&&<Pressable accessibilityRole="button" accessibilityLabel="Automatic bidding preferences"
+        onPress={()=>navigate('Account',{page:'Automatic bidding'})}
+        style={{...row,minHeight:44,paddingHorizontal:16,backgroundColor:c.card}}>
+        <Ionicons name="flash-outline" size={18} color={c.accent}/>
+        <Text style={{flex:1,color:c.ink,fontSize:14}}>
+          Automatic bidding {d.autoBidPolicy?.enabled?'on':'paused'}
+          {d.autoBidPolicy?.enabled?' · target $'+(d.autoBidPolicy.targetHourlyCents/100).toFixed(2)+'/hr':''}
+        </Text>
+        <Switch accessibilityLabel="Automatic bidding" value={d.autoBidPolicy?.enabled===true}
+          disabled={!d.autoBidPolicy||d.autoBidBusy}
+          onValueChange={enabled=>d.updateAutoBid({enabled})}/>
+      </Pressable>}
       {overflow ? (
         <ScrollView style={{ flex: 1 }}>{content}</ScrollView>
       ) : (
