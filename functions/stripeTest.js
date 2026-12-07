@@ -232,6 +232,7 @@ async function replaceAuthorizedReservation(input, context, ride, bid, status, s
   try {
     intent = await api('POST','payment_intents',{amount:q.totalCents,currency:'usd',
       customer:claim.customerId,payment_method:claim.paymentMethodId,capture_method:'manual',
+      payment_method_types:['card'],
       confirm:true,off_session:true,application_fee_amount:q.deductionCents,
       transfer_data:{destination:status.accountId},metadata:{anyryde_ride:rideId,
         anyryde_rider:uid,anyryde_driver:input.driverId,anyryde_revision:String(input.revision),
@@ -320,7 +321,7 @@ async function authorizeDueReservations() {
       const q = ride.acceptedBid.quote;
       intent = await api('POST','payment_intents',{amount:q.totalCents,currency:'usd',
         customer:stored.get('customerId'),payment_method:stored.get('paymentMethodId'),
-        capture_method:'manual',confirm:true,off_session:true,
+        capture_method:'manual',payment_method_types:['card'],confirm:true,off_session:true,
         application_fee_amount:q.deductionCents,
         transfer_data:{destination:stored.get('connectedAccountId')},
         metadata:{anyryde_ride:doc.id,anyryde_rider:ride.riderId,anyryde_driver:ride.driverId,
