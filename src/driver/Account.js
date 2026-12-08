@@ -8,6 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useColors, Button, Card, Field, Type } from './design';
 import { testRequestSound, unregisterPush, registerPush } from './push';
 import { stopBackgroundLocation } from './backgroundLocation';
+import {ReputationSummary,RateRide} from './Reputation';
 function AutomaticBiddingSettings({d}) {
   const p=d.autoBidPolicy;
   const [form,setForm]=useState(null);
@@ -419,44 +420,7 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
       {page === 'Automatic bidding' && <AutomaticBiddingSettings d={d}/>}
       {page === 'Reliability' && (
         <Card>
-          <Row
-            label="Verified score"
-            value={String(
-              d.reliability?.score ??
-                d.profile?.verifiedReliabilityScore ??
-                'Unavailable',
-            )}
-          />
-          <Row
-            label="Completed rides"
-            value={String(
-              d.rides.filter((t) => t.status === 'completed').length,
-            )}
-          />
-          {['driver', 'rider'].map((role) => (
-            <Row
-              key={role}
-              label={
-                role === 'driver'
-                  ? 'Driver cancellations'
-                  : 'Rider cancellations'
-              }
-              value={String(
-                d.rides.filter(
-                  (t) =>
-                    t.status === 'cancelled' && t.cancellationRole === role,
-                ).length,
-              )}
-            />
-          ))}
-          <Row
-            label="Unattributed cancellations"
-            value={String(
-              d.rides.filter(
-                (t) => t.status === 'cancelled' && !t.cancellationRole,
-              ).length,
-            )}
-          />
+          <ReputationSummary service={d.s} role="driver" />
           <Type kind="hint">
             Declines and unawarded withdrawals carry no penalty.
           </Type>
@@ -479,6 +443,7 @@ export function Account({ data: d, appearance, setAppearance, onSignOutStart, on
               <Type kind="hint">
                 {t.historical ? 'Historical' : 'Simulated'} · {t.status}
               </Type>
+              {!t.historical&&t.status==='completed'&&<RateRide service={d.s} ride={t} role="driver"/>}
             </Card>
           ))}
           {!d.personalHistory.rows.length && !d.rides.length && (

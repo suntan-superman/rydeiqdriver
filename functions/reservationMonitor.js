@@ -105,7 +105,11 @@ async function process() {
     if (batch.size < 100) break;
     cursor = batch.docs.at(-1);
   }
-  await require('./stripeTest').authorizeDueReservations();
+  let authorizationFailure;
+  try { await require('./stripeTest').authorizeDueReservations(); }
+  catch (error) { authorizationFailure=error; }
+  await require('./reputation').releaseDue();
+  if (authorizationFailure) throw authorizationFailure;
   return null;
 }
 

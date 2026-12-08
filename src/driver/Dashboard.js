@@ -19,6 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Row, Segments, readable, ScreenTitle } from './Controls';
 import RideMap from './RideMap';
 import RideChat from './RideChat';
+import CancellationDialog from './CancellationDialog';
 import { key } from './session';
 import { startBackgroundLocation, stopBackgroundLocation } from './backgroundLocation';
 const stages = {
@@ -641,17 +642,9 @@ export function Home({ data: d, navigate }) {
                       Linking.openURL('tel:911').catch((e) => d.M(e.message))
                     }
                   />
-                  <Button
-                    secondary
-                    title={confirm ? 'Keep trip' : 'Cancel awarded ride'}
-                    onPress={() => C(!confirm)}
-                  />
-                  {confirm && (
-                    <Button
-                      title="Confirm cancellation"
-                      onPress={() => d.send('cancel', trip.id)}
-                    />
-                  )}
+                  <Button secondary title="Cancel awarded ride" onPress={() => C(true)} />
+                  <CancellationDialog visible={confirm} onClose={() => C(false)}
+                    onSubmit={details => d.send('cancel', trip.id, details)} />
                 </Card>
               )}
               {!!d.message && <Type kind="hint">{d.message}</Type>}

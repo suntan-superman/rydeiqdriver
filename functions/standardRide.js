@@ -5,6 +5,7 @@ const { FieldValue } = require('firebase-admin/firestore');
 const { createHash } = require('node:crypto');
 const localFuel = require('./localFuel');
 const reservations = require('./reservations');
+const cancellationReasons = require('./cancellationReasons');
 const fail = (code, message) => {
   throw new functions.https.HttpsError(code, message);
 };
@@ -137,9 +138,11 @@ async function operate(input, context) {
   if (['quote', 'bid'].includes(operation)) {
     try {
       const point = (await ref.get()).get('pickupPoint');
-      localPrices = await Promise.race([
-        localFuel.getLocalFuelPrices(point),
-        new Promise((resolve) => setTimeout(() => resolve(null), 15000)),
+      const wait = (promise) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), 3000))]);
+      // Both refreshes are lock-protected and bounded; the quote answers with the best price available after 3 s.
+      [localPrices] = await Promise.all([
+        wait(localFuel.getLocalFuelPrices(point)),
+        wait(require('./vehicleEconomics').refreshFuelIfStale()),
       ]);
     } catch {
       localPrices = null;
@@ -259,7 +262,7 @@ async function operate(input, context) {
       for (const d of available) {
         if (d.id !== uid)
           tx.set(d.ref.collection('offers').doc(rideId), {
-            rideId, passengerCount, bookedForOther: passenger.kind !== 'self', pickupArea:pickupLabel?'Pickup near '+pickupLabel:pickupArea(pickup),destinationArea:destinationLabel?'Destination near '+destinationLabel:pickupArea(dropoff).replace(/^Pickup/, 'Destination'),
+            rideId, riderId:uid, passengerCount, bookedForOther: passenger.kind !== 'self', pickupArea:pickupLabel?'Pickup near '+pickupLabel:pickupArea(pickup),destinationArea:destinationLabel?'Destination near '+destinationLabel:pickupArea(dropoff).replace(/^Pickup/, 'Destination'),
             passengerMiles,
             tripMinutes,
             ...(proposedFareCents === undefined ? {} : { proposedFareCents }),
@@ -654,9 +657,27 @@ async function operate(input, context) {
           fail('failed-precondition', 'Cannot change payment method');
         update({ paymentMethod: input.paymentMethod });
       } else if (operation === 'cancel' || operation === 'expire') {
+        let cancellation = null;
+        if (operation === 'cancel') {
+          if (!owner && !assigned) fail('permission-denied', 'Participants only');
+          try { cancellation = input.reasonCode === undefined
+            ? {code:'legacy_unrecorded',label:'Reason unavailable',comment:''}
+            : cancellationReasons.validate(owner ? 'rider' : 'driver', input.reasonCode, input.comment || ''); }
+          catch (error) { fail('invalid-argument', error.message); }
+        }
         if (operation === 'cancel' && assigned && ride.reservation && ride.status === 'confirmed') {
           if (!ride.reservation.driverUnable) update({'reservation.driverUnable':true,
             'reservation.driverUnableAtMs':Date.now(),'reservation.confirmedByDriver':false});
+          if (!ride.reservation.driverUnable) tx.create(db.doc('rideCancellations/'+rideId+'_replacement'), {
+            rideId, reservationId:ride.reservation.id||rideId, riderId:ride.riderId, driverId:uid,
+            actorId:uid, actorRole:'driver', reasonCode:cancellation.code, reasonLabel:cancellation.label,
+            comment:cancellation.comment, reportedBy:uid, rideState:ride.status,
+            classification:'reservation_replacement', reviewStatus:'unreviewed',
+            scheduledPickupAtMs:ride.reservation.pickupAtMs||null,
+            advanceNoticeMinutes:ride.reservation.pickupAtMs?Math.round((ride.reservation.pickupAtMs-Date.now())/60000):null,
+            stripeIntentId:ride.stripeIntentId||null, simulated:!ride.stripeIntentId,
+            createdAt:FieldValue.serverTimestamp(),
+          });
           result.replacementRequired = true;
         } else {
         if (
@@ -676,10 +697,34 @@ async function operate(input, context) {
         if (!ride.reservation || !['bidding','confirmed'].includes(ride.status)) tx.delete(db.doc('standardActiveRiders/'+ride.riderId));
         if ((!ride.reservation || !['bidding','confirmed'].includes(ride.status)) && (assigned || ride.driverId))
           tx.delete(db.doc('standardActiveDrivers/' + ride.driverId));
+        if (operation === 'cancel') {
+          const postAward = !!ride.driverId;
+          const exempt = ['legacy_unrecorded','safety_concern','driver_requested','passenger_requested','vehicle_concern','incorrect_information','passenger_absent','unable_to_contact'].includes(cancellation.code);
+          const classification = cancellation.code === 'safety_concern' ? 'safety_related' :
+            cancellation.code === 'passenger_absent' ? 'reported_no_show' :
+            ride.reservation ? 'scheduled_reservation_cancellation' :
+            !postAward ? 'pre_award_rider_withdrawal' :
+            owner ? 'post_award_rider_cancellation' : 'post_award_driver_cancellation';
+          tx.create(db.doc('rideCancellations/'+rideId), {
+            rideId, reservationId:ride.reservation?.id||null, riderId:ride.riderId,
+            driverId:ride.driverId||null, actorId:uid, actorRole:owner?'rider':'driver',
+            reasonCode:cancellation.code, reasonLabel:cancellation.label, comment:cancellation.comment,
+            reportedBy:uid, rideState:ride.status, driverAwarded:postAward,
+            driverApproaching:['en_route','arrived','in_progress'].includes(ride.status),
+            arrivalRecorded:['arrived','in_progress'].includes(ride.status),
+            scheduledPickupAtMs:ride.reservation?.pickupAtMs||null,
+            advanceNoticeMinutes:ride.reservation?.pickupAtMs?Math.round((ride.reservation.pickupAtMs-Date.now())/60000):null,
+            stripeIntentId:ride.stripeIntentId||null, paymentState:ride.paymentState||null,
+            simulated:!ride.stripeIntentId, stripeTest:!!ride.stripeIntentId,
+            classification, attributable:postAward&&!exempt,
+            reviewStatus:exempt?'needs_review':'unreviewed', createdAt:FieldValue.serverTimestamp(),
+          });
+        }
         update({
           status: operation === 'expire' ? 'expired' : 'cancelled',
           closedAt:FieldValue.serverTimestamp(),
           cancellationRole:operation==='expire'?null:owner?'rider':'driver',
+          ...(cancellation?{cancellationReasonCode:cancellation.code,cancellationReasonLabel:cancellation.label}:{}),
           paymentState: ride.stripeIntentId?'stripe_test_void_pending':'void',
         });
         }

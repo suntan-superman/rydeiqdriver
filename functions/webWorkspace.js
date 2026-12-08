@@ -129,10 +129,13 @@ async function handle(
 ) {
   const { op, role, fields = {}, step = 0, revision = 0, area, id, decision, reason } = input || {};
   if (!context.auth) fail('unauthenticated', 'Sign in first.');
+  if (op === 'foundingDrivers') return require('./foundingDrivers').manage(input,context.auth);
   const uid = context.auth.uid;
   if (['passengerList','passengerSave','passengerRemove','pickupPolicy'].includes(op))
     return require('./passengerManagement').handle(input, context.auth);
   if (op === 'personalRecords') return require('./mobilePersonal').personalRequest(input,context.auth);
+  if (typeof op==='string' && op.startsWith('rating'))
+    return require('./reputation').handle(input,context.auth);
   if (op === 'rideMessageSend') return require('./rideCommunications').send(input,context.auth);
   if (op === 'rideMessageList') return require('./rideCommunications').list(input,context.auth);
   if (['financialOverview','financialExpenseAdd'].includes(op))
@@ -172,7 +175,7 @@ async function handle(
   if (op === 'notificationToken') return require('./notificationDelivery').register(input, context, workspace);
   if (typeof op==='string' && op.startsWith('account')) return require('./accountManagement').manage(input,context.auth,workspace);
   if (['feeRead','feeDraft','feePublish','feeAdjustment','feeDriver','feeRide','pilotMetrics','driverFeeProgress'].includes(op)) return require('./feeOperations').handle(input,context.auth,workspace);
-  if (['operations','operationsFile','operationsDecision','operationsRideHistory','operationsLiveDetail','operationsVehicleOptions','operationsVehicleSwitch','operationsPickupPolicy','operationsReservationPolicy','operationsReservationAlerts','operationsStartReplacement'].includes(op)) return require('./adminOperations').handle(input, context, workspace);
+  if (['operations','marketplacePerformance','operationsFile','operationsDecision','operationsRideHistory','operationsLiveDetail','operationsVehicleOptions','operationsVehicleSwitch','operationsPickupPolicy','operationsReservationPolicy','operationsReservationAlerts','operationsStartReplacement'].includes(op)) return require('./adminOperations').handle(input, context, workspace);
   const { profileDb: db, db: rideDb, local, role: testRole, fixtureRole } = workspace;
   if (op === 'access') {
     const accountAdmin = !local && !fixtureRole && await isAccountAdmin(context.auth);

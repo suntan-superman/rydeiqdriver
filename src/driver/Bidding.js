@@ -14,6 +14,7 @@ import { key } from './session';
 import { httpsCallable } from 'firebase/functions';
 import * as Location from 'expo-location';
 import { position } from './Dashboard';
+import {PublicReputation} from './Reputation';
 
 const quotes = createQuoteStore();
 const debugLines = [];
@@ -212,6 +213,7 @@ export function RequestCard({ offer: o, data: d, now, focus, onFocused }) {
       {o.scheduledPickupAtMs && <Type kind="hint">Scheduled · {new Intl.DateTimeFormat('en-US',
         {timeZone:o.timeZone||'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'}).format(o.scheduledPickupAtMs)} Pacific</Type>}
       <Type kind="heading">{pickup}</Type>
+      <PublicReputation service={d.s} rideId={o.id} subjectRole="rider" subjectId={o.riderId}/>
       {Number.isSafeInteger(o.proposedFareCents) && <Type kind="hint">Passenger suggests {prices(o.proposedFareCents)} total · you set your own fare</Type>}
       {o.source === 'automatic' && <Type kind="hint">Automatic offer · review or withdraw anytime</Type>}
       {o.bookedForOther && <Type kind="hint">Booked for another passenger</Type>}

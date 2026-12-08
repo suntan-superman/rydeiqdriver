@@ -132,9 +132,13 @@ async function rideChanged(change, context) {
     const riderStages = { en_route: 'Driver approaching', arrived: 'Driver arrived', in_progress: 'Ride started', completed: 'Ride completed', cancelled: 'Ride cancelled' };
     if (riderStages[after.status]) sends.push(sendEvent(`rider:${rideId}:${after.status}`, after.riderId, 'rider',
       after.status === 'cancelled' && after.cancellationRole === 'driver' ? 'Your driver cancelled the ride' : riderStages[after.status],
-      after.status === 'cancelled' ? 'Open AnyRyde to plan another ride.' : 'Open AnyRyde for the latest ride status.', { type: 'ride', rideId }));
+      after.status === 'cancelled'
+        ? `${after.cancellationRole === 'driver' ? 'Driver' : 'Rider'} cancelled${after.cancellationReasonLabel && after.cancellationReasonCode !== 'safety_concern' && after.cancellationReasonCode !== 'legacy_unrecorded' ? ': ' + after.cancellationReasonLabel : '.'} Open AnyRyde for status and next steps.`
+        : 'Open AnyRyde for the latest ride status.', { type: 'ride', rideId }));
     if (after.status === 'cancelled' && after.driverId)
-      sends.push(sendEvent(`driver:${rideId}:cancelled`, after.driverId, 'driver', 'Ride cancelled', 'This ride is no longer active.', { type: 'ride', rideId }));
+      sends.push(sendEvent(`driver:${rideId}:cancelled`, after.driverId, 'driver', 'Ride cancelled',
+        after.cancellationRole === 'rider' && after.cancellationReasonLabel && after.cancellationReasonCode !== 'safety_concern' && after.cancellationReasonCode !== 'legacy_unrecorded'
+          ? `Rider cancelled: ${after.cancellationReasonLabel}. Open AnyRyde for status.` : 'This ride is no longer active.', { type: 'ride', rideId }));
     if (after.status === 'cancelled' && !after.driverId)
       for (const driverId of Object.keys(after.bids || {}))
         sends.push(sendEvent(`bid:${rideId}:${driverId}:cancelled`, driverId, 'driver', 'Ride request cancelled',

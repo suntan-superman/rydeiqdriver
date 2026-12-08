@@ -29,6 +29,7 @@ export function service() {
     presence: coordinates => workspace({op:'driverPresence',...coordinates}).then(result=>result.data),
     notification: payload => workspace({op:'notificationToken',...payload}).then(result=>result.data),
     participant: rideId => workspace({op:'rideParticipant',role:'driver',rideId}).then(result=>result.data),
+    reputation: payload => workspace(payload).then(result=>result.data),
     message: payload => workspace({op:'rideMessageSend',...payload}).then(result=>result.data),
     callRide: payload => httpsCallable(local.fn,'rideVoice')(payload).then(result=>result.data),
     stripe: payload => httpsCallable(local.fn,'stripeTest')(payload).then(result=>result.data),
