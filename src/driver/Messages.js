@@ -83,11 +83,11 @@ export default function Messages({service,uid,inbox,initialMessageId,onBack,onCo
     AsyncStorage.getItem('driver:message:draft:'+selected).then(value=>{if(active)setDraft(value||'');}).catch(()=>{});
     return()=>{active=false;};
   },[selected]);
-  useSpeechRecognitionEvent('start',()=>setListening(true));
-  useSpeechRecognitionEvent('end',()=>setListening(false));
-  useSpeechRecognitionEvent('result',event=>{const words=event.results?.[0]?.transcript;
+  useSpeechRecognitionEvent('start',()=>{if(!rideOpen)setListening(true)});
+  useSpeechRecognitionEvent('end',()=>{if(!rideOpen)setListening(false)});
+  useSpeechRecognitionEvent('result',event=>{if(rideOpen)return;const words=event.results?.[0]?.transcript;
     if(words){setDraft(words);setDictated(true);}});
-  useSpeechRecognitionEvent('error',event=>{setListening(false);setError(event.message||'Dictation unavailable.');});
+  useSpeechRecognitionEvent('error',event=>{if(!rideOpen){setListening(false);setError(event.message||'Dictation unavailable.')}});
   useEffect(()=>{if(initialMessageId)setSelected(initialMessageId);},[initialMessageId]);
   useEffect(()=>{onConversationChange?.(Boolean(selected));return()=>onConversationChange?.(false);},[selected,onConversationChange]);
   useEffect(()=>{Promise.all(['auto','ops','ride','duringRide','replies'].map(k=>AsyncStorage.getItem('driver:voice:'+k)))
