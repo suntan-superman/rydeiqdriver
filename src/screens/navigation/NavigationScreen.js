@@ -342,16 +342,29 @@ const NavigationScreen = ({ route }) => {
             longitude: currentLocation.longitude,
           }}
           title="Your Location"
-          pinColor={COLORS.primary[500]}
-        />
+          anchor={{ x: 0.5, y: 0.5 }}
+        >
+          <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: '#00675E',
+            borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name="car-sport" size={23} color="#FFFFFF" />
+          </View>
+        </Marker>
 
         {/* Destination Marker */}
         <Marker
           coordinate={destination.coordinates}
           title={ride.state === 'en-route-pickup' ? 'Pickup Location' : 'Destination'}
           description={destination.address}
-          pinColor={ride.state === 'en-route-pickup' ? COLORS.warning : COLORS.error}
-        />
+          anchor={{ x: 0.5, y: 0.5 }}
+        >
+          <View style={{ width: 38, height: 38, borderRadius: 19,
+            backgroundColor: ride.state === 'en-route-pickup' ? '#FFFFFF' : '#00675E',
+            borderWidth: 2, borderColor: ride.state === 'en-route-pickup' ? '#00675E' : '#FFFFFF',
+            alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name={ride.state === 'en-route-pickup' ? 'person' : 'flag'} size={21}
+              color={ride.state === 'en-route-pickup' ? '#00675E' : '#FFFFFF'} />
+          </View>
+        </Marker>
 
         {/* Directions */}
         {showDirections && (
@@ -655,4 +668,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default NavigationScreen; 
+export default NavigationScreen;
