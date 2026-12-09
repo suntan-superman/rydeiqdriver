@@ -20,7 +20,7 @@ export default function RideMap({ point, driver, pickup, destination }) {
   const map = useRef(null),
     c = useColors();
   useEffect(() => {
-    const markers = [point, pickup, destination].filter(Boolean);
+    const markers = [point, driver, pickup, destination].filter(Boolean);
     if (markers.length > 1) map.current?.fitToCoordinates(markers, {
       edgePadding:{top:45,bottom:45,left:35,right:35},animated:true,
     });
@@ -57,9 +57,24 @@ export default function RideMap({ point, driver, pickup, destination }) {
           <Ionicons name="car-sport" size={23} color={c.on} />
         </View>
       </Marker>}
-      {pickup && <Marker coordinate={pickup} title="Ride pickup" />}
-      {destination && <Marker coordinate={destination} title="Destination" />}
-      {driver && <Marker coordinate={driver} title="Assigned driver" />}
+      {pickup && <Marker coordinate={pickup} title="Passenger pickup" anchor={{ x: 0.5, y: 0.5 }}>
+        <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: c.card,
+          borderWidth: 2, borderColor: c.accent, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="person" size={22} color={c.accent} />
+        </View>
+      </Marker>}
+      {destination && <Marker coordinate={destination} title="Ride destination" anchor={{ x: 0.5, y: 0.5 }}>
+        <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: c.accent,
+          borderWidth: 2, borderColor: c.card, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="flag" size={21} color={c.on} />
+        </View>
+      </Marker>}
+      {driver && <Marker coordinate={driver} title="Assigned driver" anchor={{ x: 0.5, y: 0.5 }}>
+        <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: c.accent,
+          borderWidth: 2, borderColor: c.card, alignItems: 'center', justifyContent: 'center' }}>
+          <Ionicons name="car-sport" size={23} color={c.on} />
+        </View>
+      </Marker>}
     </MapView>
   );
 }
